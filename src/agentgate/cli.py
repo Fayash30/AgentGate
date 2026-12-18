@@ -3,7 +3,7 @@ from langchain_core.messages import (
     AIMessage,
     ToolMessage,
 )
-
+from uuid import uuid4
 from agentgate.agents.react import build_react_agent
 from agentgate.database.schema import initialize_database
 
@@ -40,7 +40,8 @@ def main():
                     "messages": [
                         *history,
                         HumanMessage(content=query),
-                    ]
+                    ],
+                    "request_id": str(uuid4()),
                 },
                 config={"recursion_limit": 15},
             )
