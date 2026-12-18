@@ -47,6 +47,22 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_request
 ON audit_logs(request_id);
+
+CREATE TABLE IF NOT EXISTS approval_executions (
+    approval_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    arguments TEXT NOT NULL,
+    decision TEXT NOT NULL
+        CHECK (decision IN ('approve', 'reject')),
+    result TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_approval_request
+ON approval_executions(request_id);
+
 """
 
 

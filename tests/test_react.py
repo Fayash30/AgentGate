@@ -107,6 +107,7 @@ def test_multi_step_execution(tmp_path):
     agent = build_react_agent(
         llm=llm,
         tools=create_record_tools(db_path),
+        db_path=db_path,
     )
 
     result = agent.invoke({
