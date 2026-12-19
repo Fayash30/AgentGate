@@ -2,7 +2,9 @@ import argparse
 import json
 from pathlib import Path
 from uuid import uuid4
-
+from agentgate.agents.plan_execute import (
+    build_plan_execute_agent,
+)
 from langchain_core.messages import (
     HumanMessage,
     AIMessage,
@@ -100,6 +102,38 @@ def make_config(thread_id):
         "recursion_limit": 25,
     }
 
+def show_plan_trace(result):
+
+    if "completed_steps" not in result:
+        return
+
+    print("\n" + "=" * 55)
+    print("PLAN EXECUTION TRACE")
+    print("=" * 55)
+
+    print(
+        f"Planning decision: "
+        f"{result.get('planning_status', 'unknown')}"
+    )
+
+    for index, step in enumerate(
+        result["completed_steps"],
+        start=1,
+    ):
+
+        print(
+            f"\nStep {index}: {step['step']}"
+        )
+
+        print(
+            f"Status: {step['status'].upper()}"
+        )
+
+        print(
+            f"Observation: {step['observation']}"
+        )
+
+    print("\n" + "=" * 55)
 
 def main():
 
@@ -109,7 +143,11 @@ def main():
         "--thread",
         default="local-demo",
     )
-
+    parser.add_argument(
+        "--agent",
+        choices=["react", "plan_execute"],
+        default="react",
+    )
     args = parser.parse_args()
 
     initialize_database()
@@ -124,18 +162,30 @@ def main():
         exist_ok=True,
     )
 
-    config = make_config(args.thread)
+    config = make_config(
+        f"{args.agent}:{args.thread}"
+    )
+
+    if args.agent == "plan_execute":
+        config["recursion_limit"] = 400
 
     with SqliteSaver.from_conn_string(
         str(checkpoint_path)
     ) as checkpointer:
 
-        agent = build_react_agent(
+        builder = (
+            build_react_agent
+            if args.agent == "react"
+            else build_plan_execute_agent
+        )
+
+        agent = builder(
             checkpointer=checkpointer,
             enable_approval=True,
         )
 
         print("\nAgentGate — Safety-Gated Operations Agent")
+        print(f"Architecture: {args.agent}")
         print(f"Thread: {args.thread}")
         print("Type 'exit' or 'reset'.\n")
 
@@ -166,6 +216,9 @@ def main():
                 result["messages"][previous_count:]
             )
 
+            if args.agent == "plan_execute":
+                show_plan_trace(result)
+
         elif snapshot.next:
 
             print(
@@ -186,7 +239,12 @@ def main():
             if query.lower() == "reset":
 
                 thread_id = str(uuid4())
-                config = make_config(thread_id)
+                config = make_config(
+                f"{args.agent}:{thread_id}"
+            )
+
+            if args.agent == "plan_execute":
+                config["recursion_limit"] = 400
 
                 print(f"New thread: {thread_id}")
                 continue
@@ -229,7 +287,8 @@ def main():
                 show_messages(
                     result["messages"][previous_count:]
                 )
-
+                if args.agent == "plan_execute":
+                    show_plan_trace(result)
             except Exception as exc:
 
                 print(
