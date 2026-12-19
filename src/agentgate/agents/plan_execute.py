@@ -53,6 +53,7 @@ class PlanExecuteState(MessagesState):
     planning_status: str
     step_status: str
     final_response: str
+    initial_plan: list[str]
 
 
 def build_plan_execute_agent(
@@ -122,6 +123,7 @@ def build_plan_execute_agent(
             "approvals": {},
             "step_status": "pending",
             "final_response": "",
+            "initial_plan": [],
         }
 
         try:
@@ -145,6 +147,10 @@ def build_plan_execute_agent(
         return {
             **updates,
             "planning_status": plan.action,
+            "initial_plan": [
+                step.description
+                for step in plan.steps
+            ],
             "remaining_steps": [
                 step.description
                 for step in plan.steps
@@ -316,10 +322,7 @@ def build_plan_execute_agent(
 
     def route_tool_result(state):
 
-        if state["step_status"] != "pending":
-            return "record_step"
-
-        return "execute_step"
+        return "record_step"
 
     def record_step(state):
 

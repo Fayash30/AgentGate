@@ -92,14 +92,10 @@ def test_multi_step_plan_execution(tmp_path):
                 "search_employees",
                 {"name": "Sam Thomas"},
             ),
-            AIMessage(content="Employee ID is 2004."),
             tool_call(
                 "view_permissions",
                 {"employee_id": 2004},
                 "call_2",
-            ),
-            AIMessage(
-                content="Sam has read access to support_documents."
             ),
         ],
         replanning=[
@@ -149,6 +145,23 @@ def test_multi_step_plan_execution(tmp_path):
         "resource": "support_documents",
         "permission": "read",
     }]
+    assert llm.invoke.call_count == 2
+
+    assert len(result["initial_plan"]) == 2
+
+    assert len(result["completed_steps"]) == 2
+
+    for step in result["completed_steps"]:
+
+        observations = json.loads(step["observation"])
+
+        tool_observations = [
+            item
+            for item in observations
+            if "tool" in item
+        ]
+
+        assert len(tool_observations) == 1
 
 
 def test_clarification_without_execution(tmp_path):
@@ -323,7 +336,6 @@ def test_approved_mutation(tmp_path):
                     "status": "inactive",
                 },
             ),
-            AIMessage(content="Status updated."),
         ],
         replanning=[
             ReplanDecision(

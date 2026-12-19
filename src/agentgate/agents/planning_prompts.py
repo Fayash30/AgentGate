@@ -115,6 +115,13 @@ supported by the available tools.
 
 The deterministic policy engine is the final
 authority on tool execution.
+
+Each execution step must require at most one tool
+operation. Separate dependent tool operations into
+individual steps.
+
+After each tool operation, the replanner receives
+the actual observation and decides what to do next.
 """
 
 
@@ -153,6 +160,13 @@ Return a structured replanning decision.
 
 If continuing, provide only the remaining steps.
 If finishing, provide the final user response.
+
+Each execution step must require at most one tool
+operation. Separate dependent tool operations into
+individual steps.
+
+After each tool operation, the replanner receives
+the actual observation and decides what to do next.
 """
 
 

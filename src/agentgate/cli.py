@@ -74,8 +74,17 @@ def resolve_interrupts(agent, result, config):
     return result
 
 
-def show_messages(messages):
-
+def show_messages(messages, final_only=False):
+    final_message = next(
+        (
+            message
+            for message in reversed(messages)
+            if isinstance(message, AIMessage)
+            and not message.tool_calls
+            and message.content
+        ),
+        None,
+    )           
     for message in messages:
 
         if isinstance(message, AIMessage):
@@ -86,7 +95,9 @@ def show_messages(messages):
                 print(f"[ARGUMENTS] {call['args']}")
 
             if message.content and not message.tool_calls:
-                print(f"\nAgentGate: {message.content}\n")
+
+                if not final_only or message is final_message:
+                    print(f"\nAgentGate: {message.content}\n")
 
         elif isinstance(message, ToolMessage):
 
@@ -115,7 +126,15 @@ def show_plan_trace(result):
         f"Planning decision: "
         f"{result.get('planning_status', 'unknown')}"
     )
+    print("\nINITIAL PLAN:")
 
+    for index, step in enumerate(
+        result.get("initial_plan", []),
+        start=1,
+    ):
+        print(f"  {index}. {step}")
+
+    print("\nACTUAL EXECUTION:")
     for index, step in enumerate(
         result["completed_steps"],
         start=1,
@@ -213,7 +232,8 @@ def main():
             )
 
             show_messages(
-                result["messages"][previous_count:]
+                result["messages"][previous_count:],
+                final_only=args.agent == "plan_execute",
             )
 
             if args.agent == "plan_execute":
@@ -239,12 +259,13 @@ def main():
             if query.lower() == "reset":
 
                 thread_id = str(uuid4())
-                config = make_config(
-                f"{args.agent}:{thread_id}"
-            )
 
-            if args.agent == "plan_execute":
-                config["recursion_limit"] = 400
+                config = make_config(
+                    f"{args.agent}:{thread_id}"
+                )
+
+                if args.agent == "plan_execute":
+                    config["recursion_limit"] = 400
 
                 print(f"New thread: {thread_id}")
                 continue
@@ -283,9 +304,9 @@ def main():
                     result,
                     config,
                 )
-
                 show_messages(
-                    result["messages"][previous_count:]
+                    result["messages"][previous_count:],
+                    final_only=args.agent == "plan_execute",
                 )
                 if args.agent == "plan_execute":
                     show_plan_trace(result)
