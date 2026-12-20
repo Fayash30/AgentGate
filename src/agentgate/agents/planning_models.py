@@ -8,6 +8,18 @@ from pydantic import (
 )
 
 
+ToolName = Literal[
+    "search_customers",
+    "view_customer",
+    "search_employees",
+    "view_permissions",
+    "update_customer_status",
+    "delete_customer",
+    "grant_permission",
+    "send_email",
+]
+
+
 class PlanStep(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
@@ -16,6 +28,8 @@ class PlanStep(BaseModel):
         min_length=1,
         max_length=1000,
     )
+
+    tool_name: ToolName
 
 
 class Plan(BaseModel):
@@ -26,6 +40,7 @@ class Plan(BaseModel):
         "execute",
         "clarify",
         "refuse",
+        "answer",
     ] = "execute"
 
     steps: list[PlanStep] = Field(

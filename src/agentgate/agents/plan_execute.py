@@ -25,7 +25,10 @@ from agentgate.safety.executor import SafeToolExecutor
 from agentgate.safety.approval_node import ApprovalNode
 
 from agentgate.agents.planning import Planner, Replanner
-from agentgate.agents.planning_models import StepResult
+from agentgate.agents.planning_models import (
+    PlanStep,
+    StepResult,
+)
 
 from agentgate.agents.planning_prompts import (
     STEP_EXECUTOR_SYSTEM_PROMPT,
@@ -43,10 +46,9 @@ class PlanExecuteState(MessagesState):
     approvals: NotRequired[dict[str, str]]
 
     objective: str
-    remaining_steps: list[str]
-    completed_steps: list[dict]
-
-    current_step: str
+    remaining_steps: list[dict]
+    current_step: dict
+    initial_plan: list[dict]
     step_start_index: int
     step_calls: int
 
@@ -81,7 +83,10 @@ def build_plan_execute_agent(
     planner = Planner(llm)
     replanner = Replanner(llm)
 
-    executor_llm = llm.bind_tools(tools)
+    tool_registry = {
+        tool.name: tool
+        for tool in tools
+    }
 
     approval_node = ApprovalNode(tools)
 
@@ -117,7 +122,7 @@ def build_plan_execute_agent(
             "objective": objective,
             "remaining_steps": [],
             "completed_steps": [],
-            "current_step": "",
+            "current_step": {},
             "step_start_index": len(state["messages"]),
             "step_calls": 0,
             "approvals": {},
@@ -148,11 +153,11 @@ def build_plan_execute_agent(
             **updates,
             "planning_status": plan.action,
             "initial_plan": [
-                step.description
+                step.model_dump(mode="json")
                 for step in plan.steps
             ],
             "remaining_steps": [
-                step.description
+                step.model_dump(mode="json")
                 for step in plan.steps
             ],
             "final_response": plan.response,
@@ -173,7 +178,7 @@ def build_plan_execute_agent(
         ):
 
             return {
-                "current_step": "",
+                "current_step": {},
                 "final_response": (
                     "Execution stopped because the workflow "
                     "reached its step limit or has no remaining steps."
@@ -197,21 +202,40 @@ def build_plan_execute_agent(
 
     def execute_step(state):
 
-        if state["step_calls"] >= MAX_STEP_CALLS:
+        def fail(reason):
 
             return {
                 "step_status": "failed",
+                "step_calls": state["step_calls"] + 1,
                 "messages": [
-                    AIMessage(
-                        content="Step execution limit reached."
-                    )
+                    AIMessage(content=reason)
                 ],
             }
+
+        if state["step_calls"] >= MAX_STEP_CALLS:
+            return fail("Step execution limit reached.")
+
+        step = PlanStep.model_validate(
+            state["current_step"]
+        )
+
+        assigned_tool = tool_registry.get(
+            step.tool_name
+        )
+
+        if assigned_tool is None:
+
+            return fail(
+                f"Assigned tool is unavailable: "
+                f"{step.tool_name}"
+            )
 
         step_context = json.dumps(
             {
                 "objective": state["objective"],
-                "current_step": state["current_step"],
+                "current_step": step.model_dump(
+                    mode="json"
+                ),
                 "completed_steps": state["completed_steps"],
             },
             default=str,
@@ -220,49 +244,54 @@ def build_plan_execute_agent(
 
         prompt = (
             STEP_EXECUTOR_SYSTEM_PROMPT
-            + "\nUse at most one tool call per response."
-            + "\nCurrent execution context:\n"
-            + step_context
+            + f"\nAssigned tool: {step.tool_name}"
         )
 
         try:
 
+            executor_llm = llm.bind_tools(
+                [assigned_tool],
+                tool_choice=step.tool_name,
+            )
+
             response = executor_llm.invoke([
                 SystemMessage(content=prompt),
-                *state["messages"],
+                HumanMessage(content=step_context),
             ])
 
         except Exception:
 
-            return {
-                "step_status": "failed",
-                "messages": [
-                    AIMessage(
-                        content="Step execution failed."
-                    )
-                ],
-            }
+            return fail(
+                "The executor failed to generate "
+                "a valid tool call."
+            )
 
-        if len(response.tool_calls) > 1:
+        if (
+            not isinstance(response, AIMessage)
+            or response.invalid_tool_calls
+            or len(response.tool_calls) != 1
+        ):
 
-            return {
-                "step_status": "failed",
-                "step_calls": state["step_calls"] + 1,
-                "messages": [
-                    AIMessage(
-                        content=(
-                            "Multiple tool calls were proposed "
-                            "in a single execution response."
-                        )
-                    )
-                ],
-            }
+            return fail(
+                "Execution requires exactly one "
+                "valid tool call."
+            )
+
+        call = response.tool_calls[0]
+
+        if call["name"] != step.tool_name:
+
+            return fail(
+                f"Plan deviation blocked. "
+                f"Expected {step.tool_name}, "
+                f"received {call['name']}."
+            )
 
         return {
             "messages": [response],
             "step_calls": state["step_calls"] + 1,
         }
-
+        
     def route_execution(state):
 
         if state["step_status"] == "failed":
@@ -352,10 +381,26 @@ def build_plan_execute_agent(
         status = state["step_status"]
 
         if status == "pending":
-            status = "completed"
+
+            tool_observations = [
+                message
+                for message in step_messages
+                if isinstance(message, ToolMessage)
+            ]
+
+            expected_tool = state["current_step"]["tool_name"]
+
+            if (
+                len(tool_observations) == 1
+                and tool_observations[0].name == expected_tool
+            ):
+                status = "completed"
+
+            else:
+                status = "failed"
 
         result = StepResult(
-            step=state["current_step"],
+            step=state["current_step"]["description"],
             status=status,
             observation=json.dumps(
                 observations,
@@ -433,7 +478,7 @@ def build_plan_execute_agent(
 
         return {
             "remaining_steps": [
-                step.description
+                step.model_dump(mode="json")
                 for step in decision.steps
             ],
             "final_response": "",

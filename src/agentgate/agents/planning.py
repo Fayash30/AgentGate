@@ -91,7 +91,7 @@ class Replanner:
     def replan(
         self,
         objective: str,
-        remaining_steps: list[str],
+        remaining_steps: list[dict],
         completed_steps: list[StepResult],
     ) -> ReplanDecision:
 

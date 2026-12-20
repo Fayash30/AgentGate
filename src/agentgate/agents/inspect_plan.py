@@ -35,9 +35,8 @@ def main():
                 start=1,
             ):
 
-                print(
-                    f"  {index}. {step.description}"
-                )
+                print(f"  {index}. {step.description}")
+                print(f"     Tool: {step.tool_name}")
 
             print()
         except PlanningError as exc:

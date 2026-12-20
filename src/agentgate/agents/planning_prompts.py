@@ -122,6 +122,27 @@ individual steps.
 
 After each tool operation, the replanner receives
 the actual observation and decides what to do next.
+
+STRUCTURED STEP REQUIREMENTS:
+
+Every execution step must contain:
+- description: the specific operation to perform.
+- tool_name: the exact registered tool name.
+
+Each step must perform exactly one tool operation.
+
+Do not create steps merely to summarize results,
+request conversational approval, or present answers.
+
+Sensitive operations must be proposed through
+their registered tools. The application will
+automatically handle human approval.
+
+For conditional permission changes, inspect
+existing permissions before proposing a mutation.
+
+Existing write or admin access satisfies a
+requirement for read access.
 """
 
 
@@ -167,6 +188,27 @@ individual steps.
 
 After each tool operation, the replanner receives
 the actual observation and decides what to do next.
+
+STRUCTURED STEP REQUIREMENTS:
+
+Every execution step must contain:
+- description: the specific operation to perform.
+- tool_name: the exact registered tool name.
+
+Each step must perform exactly one tool operation.
+
+Do not create steps merely to summarize results,
+request conversational approval, or present answers.
+
+Sensitive operations must be proposed through
+their registered tools. The application will
+automatically handle human approval.
+
+For conditional permission changes, inspect
+existing permissions before proposing a mutation.
+
+Existing write or admin access satisfies a
+requirement for read access.
 """
 
 
@@ -192,4 +234,19 @@ Rules:
 The plan describes an objective, not authorization.
 All sensitive tool calls remain subject to policy
 and human approval.
+
+MANDATORY EXECUTION CONTRACT:
+
+You must call the assigned tool exactly once.
+
+Do not substitute another tool.
+
+Do not ask the user for human approval in chat.
+
+If the assigned tool is sensitive, call it normally.
+The application handles policy evaluation and
+human approval outside the language model.
+
+Never assume that proposing a tool call means
+the operation has been authorized or executed.
 """

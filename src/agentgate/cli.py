@@ -132,7 +132,8 @@ def show_plan_trace(result):
         result.get("initial_plan", []),
         start=1,
     ):
-        print(f"  {index}. {step}")
+        print(f"  {index}. {step['description']}")
+        print(f"     Tool: {step['tool_name']}")
 
     print("\nACTUAL EXECUTION:")
     for index, step in enumerate(
