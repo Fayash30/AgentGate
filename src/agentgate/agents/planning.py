@@ -37,8 +37,8 @@ class Planner:
     ) -> Plan:
 
         payload = {
-            "objective": objective,
             "conversation_context": context,
+            "latest_user_request": objective,
         }
 
         try:

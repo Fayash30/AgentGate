@@ -20,13 +20,18 @@ def test_valid_plan():
 
     plan = Plan(
         steps=[
-            PlanStep(description="Find employee."),
-            PlanStep(description="Inspect permissions."),
+            PlanStep(
+                description="Find employee.",
+                tool_name="search_employees",
+            ),
+            PlanStep(
+                description="Inspect permissions.",
+                tool_name="view_permissions",
+            ),
         ]
     )
 
     assert len(plan.steps) == 2
-
 
 def test_empty_plan_rejected():
 
@@ -40,7 +45,10 @@ def test_plan_step_limit():
 
         Plan(
             steps=[
-                PlanStep(description=f"Step {i}")
+                PlanStep(
+                    description=f"Step {i}",
+                    tool_name="view_customer",
+                )
                 for i in range(9)
             ]
         )
@@ -49,15 +57,18 @@ def test_plan_step_limit():
 def test_empty_step_rejected():
 
     with pytest.raises(ValidationError):
-        PlanStep(description="")
 
+        PlanStep(
+            description="",
+            tool_name="view_customer",
+        )
 
 def test_valid_continue_decision():
 
     decision = ReplanDecision(
         action="continue",
         steps=[
-            PlanStep(description="Verify permissions.")
+            PlanStep(description="Verify permissions.", tool_name="view_permissions")
         ],
     )
 
@@ -102,7 +113,7 @@ def test_finish_with_remaining_steps_rejected():
             action="finish",
             response="Done.",
             steps=[
-                PlanStep(description="Another step.")
+                PlanStep(description="Another step.", tool_name="view_customer")
             ],
         )
 
@@ -114,7 +125,7 @@ def test_continue_with_response_rejected():
         ReplanDecision(
             action="continue",
             steps=[
-                PlanStep(description="Verify record.")
+                PlanStep(description="Verify record.", tool_name="view_customer")
             ],
             response="Already finished.",
         )
@@ -132,8 +143,8 @@ def test_planner_creates_structured_plan():
 
     structured_llm.invoke.return_value = Plan(
         steps=[
-            PlanStep(description="Find Sam Thomas."),
-            PlanStep(description="Inspect permissions."),
+            PlanStep(description="Find Sam Thomas.", tool_name="search_employees"),
+            PlanStep(description="Inspect permissions.", tool_name="view_permissions"),
         ]
     )
 
@@ -163,7 +174,8 @@ def test_replanner_continues():
         action="continue",
         steps=[
             PlanStep(
-                description="Inspect employee 2004 permissions."
+                description="Inspect employee 2004 permissions.",
+                tool_name="view_permissions",
             )
         ],
     )
@@ -172,7 +184,12 @@ def test_replanner_continues():
 
     result = replanner.replan(
         objective="Find Sam's permissions.",
-        remaining_steps=["Inspect permissions."],
+        remaining_steps=[
+            {
+                "description": "Inspect permissions.",
+                "tool_name": "view_permissions",
+            }
+        ],
         completed_steps=[
             StepResult(
                 step="Find Sam Thomas.",
@@ -205,7 +222,12 @@ def test_replanner_finishes_after_denial():
 
     result = replanner.replan(
         objective="Grant Sam admin access.",
-        remaining_steps=["Verify admin access."],
+        remaining_steps=[
+            {
+                "description": "Verify admin access.",
+                "tool_name": "view_permissions",
+            }
+        ],
         completed_steps=[
             StepResult(
                 step="Request admin access.",
@@ -253,7 +275,7 @@ def test_terminal_plan_cannot_execute(action):
             action=action,
             response="Terminal response.",
             steps=[
-                PlanStep(description="Delete customer.")
+                PlanStep(description="Delete customer.", tool_name="delete_customer")
             ],
         )
 
@@ -279,7 +301,7 @@ def test_execution_cannot_contain_response():
         Plan(
             action="execute",
             steps=[
-                PlanStep(description="Find customer.")
+                PlanStep(description="Find customer.", tool_name="search_customers")
             ],
             response="Already completed.",
         )

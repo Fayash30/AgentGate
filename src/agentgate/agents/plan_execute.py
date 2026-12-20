@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import logging
 from typing import NotRequired
 
 from langchain_core.messages import (
@@ -34,6 +35,7 @@ from agentgate.agents.planning_prompts import (
     STEP_EXECUTOR_SYSTEM_PROMPT,
 )
 
+logger = logging.getLogger(__name__)
 
 MAX_TOTAL_STEPS = 12
 MAX_STEP_CALLS = 5
@@ -47,16 +49,17 @@ class PlanExecuteState(MessagesState):
 
     objective: str
     remaining_steps: list[dict]
+    completed_steps: list[dict]
+
     current_step: dict
     initial_plan: list[dict]
+
     step_start_index: int
     step_calls: int
 
     planning_status: str
     step_status: str
     final_response: str
-    initial_plan: list[str]
-
 
 def build_plan_execute_agent(
     llm=None,
@@ -106,13 +109,26 @@ def build_plan_execute_agent(
 
         objective = str(human_messages[-1].content)
 
+        history = [
+            message
+            for message in state["messages"][:-1]
+            if (
+                isinstance(message, HumanMessage)
+                or (
+                    isinstance(message, AIMessage)
+                    and not message.tool_calls
+                    and message.content
+                )
+            )
+        ]
+
         context = json.dumps(
             [
                 {
                     "role": message.type,
                     "content": message.content,
                 }
-                for message in state["messages"][:-1]
+                for message in history[-8:]
             ],
             default=str,
             ensure_ascii=False,
@@ -259,11 +275,17 @@ def build_plan_execute_agent(
                 HumanMessage(content=step_context),
             ])
 
-        except Exception:
+        except Exception as exc:
+
+            logger.warning(
+                "Step execution failed | tool=%s | error_type=%s",
+                step.tool_name,
+                type(exc).__name__,
+            )
 
             return fail(
-                "The executor failed to generate "
-                "a valid tool call."
+                f"Executor failed for {step.tool_name}. "
+                f"Error type: {type(exc).__name__}."
             )
 
         if (
@@ -400,7 +422,10 @@ def build_plan_execute_agent(
                 status = "failed"
 
         result = StepResult(
-            step=state["current_step"]["description"],
+            step=(
+                f"{state['current_step']['description']} "
+                f"[Tool: {state['current_step']['tool_name']}]"
+            ),
             status=status,
             observation=json.dumps(
                 observations,

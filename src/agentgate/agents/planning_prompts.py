@@ -143,6 +143,30 @@ existing permissions before proposing a mutation.
 
 Existing write or admin access satisfies a
 requirement for read access.
+
+REQUEST ISOLATION AND DATA FRESHNESS:
+
+The latest_user_request is the only active objective.
+
+Previous requests are historical context.
+A previous refusal, rejection or failure must not
+affect an unrelated new request.
+
+Use conversation history only to resolve references
+and understand relevant follow-up questions.
+
+For requests involving current account status,
+current permissions or existing records, retrieve
+fresh information using the appropriate tools.
+
+Do not use action="answer" for mutable database
+information when the user requests its current state.
+
+Previously verified identifiers may be reused
+when the referenced entity is unambiguous.
+
+Before returning a decision, ensure that it
+directly addresses the latest_user_request.
 """
 
 
@@ -209,6 +233,24 @@ existing permissions before proposing a mutation.
 
 Existing write or admin access satisfies a
 requirement for read access.
+
+AUTHORIZATION RESPONSIBILITIES:
+
+Application authorization is handled exclusively
+by the deterministic safety policy and human
+approval interface.
+
+Do not create steps to investigate whether the
+current user is authorized to invoke a tool.
+
+The view_permissions tool retrieves employee
+resource permissions. It does not determine
+whether the current user may execute operations.
+
+Do not introduce additional steps unless actual
+tool observations make them necessary.
+
+Preserve valid remaining steps whenever possible.
 """
 
 
