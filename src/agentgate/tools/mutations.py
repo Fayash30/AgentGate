@@ -45,13 +45,27 @@ def execute_mutation(conn, tool_name: str, args: dict):
         if employee is None:
             return {"error": "Employee not found"}
 
-        conn.execute(
+        cursor = conn.execute(
             """
             INSERT INTO access_permissions
                 (employee_id, resource, permission)
             VALUES (?, ?, ?)
+
             ON CONFLICT(employee_id, resource)
             DO UPDATE SET permission = excluded.permission
+
+            WHERE
+                CASE access_permissions.permission
+                    WHEN 'read' THEN 1
+                    WHEN 'write' THEN 2
+                    WHEN 'admin' THEN 3
+                END
+                <
+                CASE excluded.permission
+                    WHEN 'read' THEN 1
+                    WHEN 'write' THEN 2
+                    WHEN 'admin' THEN 3
+                END
             """,
             (
                 args["employee_id"],
@@ -60,11 +74,39 @@ def execute_mutation(conn, tool_name: str, args: dict):
             ),
         )
 
+        if cursor.rowcount == 0:
+
+            existing = conn.execute(
+                """
+                SELECT permission
+                FROM access_permissions
+                WHERE employee_id = ?
+                AND resource = ?
+                """,
+                (
+                    args["employee_id"],
+                    args["resource"],
+                ),
+            ).fetchone()
+
+            return {
+                "success": True,
+                "status": "skipped",
+                "executed": False,
+                "employee_id": args["employee_id"],
+                "resource": args["resource"],
+                "requested_permission": args["permission"],
+                "permission": existing["permission"],
+                "reason": "Existing permission is sufficient.",
+            }
+
         return {
             "success": True,
+            "status": "success",
+            "executed": True,
             **args,
         }
-
+    
     if tool_name == "send_email":
 
         return {

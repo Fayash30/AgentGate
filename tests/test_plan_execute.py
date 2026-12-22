@@ -722,3 +722,55 @@ def test_unresolved_reference_stops_mutation(db_path):
         ).fetchone()[0]
 
     assert grants == 0
+
+def test_sufficient_access_requires_no_approval(db_path):
+
+    llm, _, _ = mock_llm(
+        plan=Plan(
+            steps=[
+                make_step(
+                    1,
+                    "grant_permission",
+                    {
+                        "employee_id": 2004,
+                        "resource": "support_documents",
+                        "permission": "read",
+                    },
+                )
+            ]
+        ),
+        replanning=[
+            finish("Employee already has sufficient access.")
+        ],
+    )
+
+    agent = build_plan_execute_agent(
+        llm=llm,
+        db_path=db_path,
+        checkpointer=InMemorySaver(),
+        enable_approval=True,
+    )
+
+    result = agent.invoke(
+        request("Ensure Sam has read access."),
+        config=config("skip_test"),
+    )
+
+    assert not result.get("__interrupt__")
+
+    step = result["completed_steps"][0]
+
+    assert step["status"] == "skipped"
+    assert step["tool_result"]["executed"] is False
+
+    with get_connection(db_path) as conn:
+
+        audit = conn.execute(
+            """
+            SELECT execution_status
+            FROM audit_logs
+            WHERE tool_name = 'grant_permission'
+            """
+        ).fetchone()
+
+    assert audit["execution_status"] == "skipped"

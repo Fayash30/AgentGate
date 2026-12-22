@@ -65,6 +65,7 @@ class PlanExecuteState(MessagesState):
     planning_status: str
     step_status: str
     final_response: str
+    approval_requests: NotRequired[list[dict]]    
 
 def build_plan_execute_agent(
     llm=None,
@@ -96,7 +97,7 @@ def build_plan_execute_agent(
         for tool in tools
     }
 
-    approval_node = ApprovalNode(tools)
+    approval_node = ApprovalNode(tools, db_path)
 
     safe_executor = SafeToolExecutor(
         tools=tools,
@@ -169,6 +170,14 @@ def build_plan_execute_agent(
                 type(cause).__name__,
                 getattr(cause, "status_code", None),
             )
+
+            return {
+                **updates,
+                "planning_status": "failed",
+                "final_response": (
+                    "Planning failed. No operations were executed."
+                ),
+            }
 
         return {
             **updates,
@@ -332,6 +341,9 @@ def build_plan_execute_agent(
                     ):
                         status = "failed"
 
+                    elif tool_status == "skipped":
+                        status = "skipped"
+
             except (ValueError, TypeError):
 
                 status = "failed"
@@ -392,7 +404,7 @@ def build_plan_execute_agent(
 
         tool_result = None
 
-        if status == "completed":
+        if status in {"completed", "skipped"}:
 
             tool_message = next(
                 message
@@ -560,7 +572,15 @@ def build_plan_execute_agent(
     builder.add_node("finalize", finalize)
 
     if enable_approval:
+        builder.add_node(
+            "prepare_approval",
+            approval_node.prepare,
+        )
 
+        builder.add_edge(
+            "prepare_approval",
+            "approval",
+        )        
         builder.add_node("approval", approval_node)
         builder.add_edge("approval", "tools")
 
@@ -590,7 +610,7 @@ def build_plan_execute_agent(
     }
 
     if enable_approval:
-        execution_routes["approval"] = "approval"
+        execution_routes["approval"] = "prepare_approval"
 
     builder.add_conditional_edges(
         "execute_step",

@@ -91,16 +91,25 @@ def execute_approved_operation(
 
             failed = "error" in mutation_result
 
+            skipped = (
+                mutation_result.get("status") == "skipped"
+            )
+
+            if failed:
+                execution_status = "failed"
+
+            elif skipped:
+                execution_status = "skipped"
+
+            else:
+                execution_status = "success"
+
             result = {
                 **mutation_result,
-                "status": "failed" if failed else "success",
-                "executed": not failed,
+                "status": execution_status,
+                "executed": not failed and not skipped,
                 "approval_id": approval_id,
             }
-
-            execution_status = (
-                "failed" if failed else "success"
-            )
 
         # Avoid storing email body text in the ledger.
         safe_args = {

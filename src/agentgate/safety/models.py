@@ -20,6 +20,7 @@ class ExecutionStatus(StrEnum):
     FAILED = "failed"
     BLOCKED = "blocked"
     PENDING_APPROVAL = "pending_approval"
+    SKIPPED = "skipped"    
 
 
 class PolicyResult(BaseModel):

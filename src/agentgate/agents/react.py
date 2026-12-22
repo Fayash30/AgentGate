@@ -22,6 +22,7 @@ class AgentState(MessagesState):
 
     request_id: str
     approvals: NotRequired[dict[str, str]]
+    approval_requests: NotRequired[list[dict]]    
 
 
 def build_react_agent(
@@ -53,7 +54,7 @@ def build_react_agent(
             "Human approval requires a checkpointer."
         )
 
-    approval_node = ApprovalNode(tools)
+    approval_node = ApprovalNode(tools, db_path)
     def agent_node(state: AgentState):
         prompt = REACT_SYSTEM_PROMPT
 
@@ -95,14 +96,22 @@ def build_react_agent(
     builder.add_edge(START, "agent")
 
     if enable_approval:
+        builder.add_node(
+            "prepare_approval",
+            approval_node.prepare,
+        )
 
+        builder.add_edge(
+            "prepare_approval",
+            "approval",
+        )
         builder.add_node("approval", approval_node)
 
         builder.add_conditional_edges(
             "agent",
             tools_condition,
             {
-                "tools": "approval",
+                "tools": "prepare_approval",
                 "__end__": "__end__",
             },
         )

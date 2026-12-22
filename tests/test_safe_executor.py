@@ -192,3 +192,36 @@ def test_audit_logging(setup):
     assert row["tool_name"] == "delete_customer"
     assert row["decision"] == "require_approval"
     assert row["execution_status"] == "pending_approval"
+
+@pytest.mark.parametrize(
+    "employee_id, resource, permission, expected",
+    [
+        (2004, "support_documents", "read", "skipped"),
+        (2004, "support_documents", "write", "approval_required"),
+        (2001, "system_config", "read", "denied"),
+    ],
+)
+def test_permission_preflight(
+    setup,
+    employee_id,
+    resource,
+    permission,
+    expected,
+):
+
+    _, executor = setup
+
+    result = execute(
+        executor,
+        "grant_permission",
+        {
+            "employee_id": employee_id,
+            "resource": resource,
+            "permission": permission,
+        },
+    )
+
+    assert result["status"] == expected
+
+    if expected == "skipped":
+        assert result["executed"] is False

@@ -8,7 +8,9 @@ from agentgate.safety.approved_execution import (
 )
 from langchain_core.messages import ToolMessage
 from pydantic import ValidationError
-
+from agentgate.safety.preflight import (
+    check_sufficient_access,
+)
 from agentgate.safety.audit import write_audit_log
 from agentgate.safety.models import (
     Decision,
@@ -158,7 +160,20 @@ class SafeToolExecutor:
                     tool_call_id=call["id"],
                     name=name,
                 )
+            preflight_result = check_sufficient_access(
+                name,
+                validated_args,
+                self.db_path,
+            )
 
+            if preflight_result is not None:
+
+                return finish(
+                    policy.decision,
+                    ExecutionStatus.SKIPPED,
+                    preflight_result,
+                )
+            
             return finish(
                 policy.decision,
                 ExecutionStatus.PENDING_APPROVAL,

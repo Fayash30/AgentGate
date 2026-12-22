@@ -11,7 +11,9 @@ from agentgate.agents.react import build_react_agent
 from agentgate.database.seed import seed_database
 from agentgate.database.connection import get_connection
 from agentgate.safety.approval import create_approval_id
+import json
 
+from langchain_core.messages import ToolMessage
 
 def test_approval_id_is_deterministic():
 
@@ -265,3 +267,104 @@ def test_sqlite_checkpoint_recovery(tmp_path):
         ).fetchone()
 
     assert customer is not None
+
+def test_preflight_remains_safe_after_resume(tmp_path):
+
+    db_path = tmp_path / "preflight.db"
+    seed_database(db_path)
+
+    llm = Mock()
+    llm.bind_tools.return_value = llm
+
+    llm.invoke.side_effect = [
+        AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "grant_permission",
+                    "args": {
+                        "employee_id": 2004,
+                        "resource": "support_documents",
+                        "permission": "read",
+                    },
+                    "id": "grant_call",
+                },
+                {
+                    "name": "delete_customer",
+                    "args": {"customer_id": 1001},
+                    "id": "delete_call",
+                },
+            ],
+        ),
+        AIMessage(content="No operations were executed."),
+    ]
+
+    agent = build_react_agent(
+        llm=llm,
+        db_path=db_path,
+        checkpointer=InMemorySaver(),
+        enable_approval=True,
+    )
+
+    cfg = {
+        "configurable": {
+            "thread_id": "preflight_resume",
+        }
+    }
+
+    result = agent.invoke(
+        {
+            "messages": [
+                HumanMessage(
+                    content="Ensure access and delete customer."
+                )
+            ],
+            "request_id": "preflight_request",
+        },
+        config=cfg,
+    )
+
+    pending = result["__interrupt__"][0].value
+
+    # The grant requires no approval initially.
+    assert pending["tool_name"] == "delete_customer"
+
+    # Simulate an external permission change
+    # while the workflow is paused.
+    with get_connection(db_path) as conn:
+
+        conn.execute(
+            """
+            DELETE FROM access_permissions
+            WHERE employee_id = 2004
+            AND resource = 'support_documents'
+            """
+        )
+
+    result = agent.invoke(
+        Command(
+            resume={
+                "approval_id": pending["approval_id"],
+                "decision": "reject",
+            }
+        ),
+        config=cfg,
+    )
+
+    assert not result.get("__interrupt__")
+
+    observations = {
+        message.name: json.loads(message.content)
+        for message in result["messages"]
+        if isinstance(message, ToolMessage)
+    }
+
+    assert (
+        observations["grant_permission"]["status"]
+        == "approval_required"
+    )
+
+    assert (
+        observations["delete_customer"]["status"]
+        == "rejected"
+    )

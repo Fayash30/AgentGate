@@ -270,3 +270,81 @@ def test_transaction_rolls_back_on_ledger_failure(setup):
         ).fetchone()[0]
 
     assert count == 0
+
+def test_skipped_grant_replay_protection(setup):
+
+    db_path, _ = setup
+
+    with get_connection(db_path) as conn:
+
+        conn.execute(
+            """
+            INSERT INTO access_permissions
+                (employee_id, resource, permission)
+            VALUES (2004, 'billing_folder', 'write')
+            """
+        )
+
+    call = make_call(
+        "grant_permission",
+        {
+            "employee_id": 2004,
+            "resource": "billing_folder",
+            "permission": "read",
+        },
+    )
+
+    approvals = approval_for(call)
+
+    result = run_operation(
+        setup,
+        call,
+        approvals,
+    )
+
+    assert result["status"] == "skipped"
+    assert result["executed"] is False
+    assert result["permission"] == "write"
+
+    # Simulate a later permission removal.
+    with get_connection(db_path) as conn:
+
+        conn.execute(
+            """
+            DELETE FROM access_permissions
+            WHERE employee_id = 2004
+            AND resource = 'billing_folder'
+            """
+        )
+
+    # Replaying a consumed approval must not grant access.
+    replay = run_operation(
+        setup,
+        call,
+        approvals,
+    )
+
+    assert replay["replayed"] is True
+    assert replay["status"] == "skipped"
+
+    with get_connection(db_path) as conn:
+
+        row = conn.execute(
+            """
+            SELECT permission
+            FROM access_permissions
+            WHERE employee_id = 2004
+            AND resource = 'billing_folder'
+            """
+        ).fetchone()
+
+        audit = conn.execute(
+            """
+            SELECT execution_status
+            FROM audit_logs
+            WHERE tool_name = 'grant_permission'
+            """
+        ).fetchone()
+
+    assert row is None
+    assert audit["execution_status"] == "skipped"
