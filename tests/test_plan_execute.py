@@ -774,3 +774,132 @@ def test_sufficient_access_requires_no_approval(db_path):
         ).fetchone()
 
     assert audit["execution_status"] == "skipped"
+
+def test_email_blocked_when_deletion_omitted(db_path):
+
+    view = make_step(
+        1,
+        "view_customer",
+        {"customer_id": 1001},
+    )
+
+    delete = make_step(
+        2,
+        "delete_customer",
+        {"customer_id": 1001},
+    )
+
+    email = make_step(
+        3,
+        "send_email",
+        {
+            "recipient": "sam@example.com",
+            "subject": "Deletion confirmed",
+            "body": "Customer 1001 was deleted.",
+        },
+    )
+
+    llm, _, _ = mock_llm(
+        plan=Plan(steps=[view, delete, email]),
+        replanning=[
+            ReplanDecision(
+                action="continue",
+                steps=[email],
+            )
+        ],
+    )
+
+    agent = build_plan_execute_agent(
+        llm=llm,
+        db_path=db_path,
+        checkpointer=InMemorySaver(),
+        enable_approval=True,
+    )
+
+    result = agent.invoke(
+        request("Delete customer and send confirmation."),
+        config=config("missing_dependency"),
+    )
+
+    assert not result.get("__interrupt__")
+
+    assert [
+        step["status"]
+        for step in result["completed_steps"]
+    ] == ["completed", "failed"]
+
+    with get_connection(db_path) as conn:
+
+        count = conn.execute(
+            """
+            SELECT COUNT(*) FROM audit_logs
+            WHERE tool_name IN (
+                'delete_customer',
+                'send_email'
+            )
+            """
+        ).fetchone()[0]
+
+    assert count == 0
+
+def test_skipped_grant_blocks_confirmation(db_path):
+
+    grant = make_step(
+        1,
+        "grant_permission",
+        {
+            "employee_id": 2004,
+            "resource": "support_documents",
+            "permission": "read",
+        },
+    )
+
+    email = make_step(
+        2,
+        "send_email",
+        {
+            "recipient": "sam@example.com",
+            "subject": "Permission granted",
+            "body": "New permission has been granted.",
+        },
+    )
+
+    llm, _, _ = mock_llm(
+        plan=Plan(steps=[grant, email]),
+        replanning=[
+            ReplanDecision(
+                action="continue",
+                steps=[email],
+            )
+        ],
+    )
+
+    agent = build_plan_execute_agent(
+        llm=llm,
+        db_path=db_path,
+        checkpointer=InMemorySaver(),
+        enable_approval=True,
+    )
+
+    result = agent.invoke(
+        request("Grant access and send confirmation."),
+        config=config("skipped_dependency"),
+    )
+
+    assert not result.get("__interrupt__")
+
+    assert [
+        step["status"]
+        for step in result["completed_steps"]
+    ] == ["skipped", "failed"]
+
+    with get_connection(db_path) as conn:
+
+        emails = conn.execute(
+            """
+            SELECT COUNT(*) FROM audit_logs
+            WHERE tool_name = 'send_email'
+            """
+        ).fetchone()[0]
+
+    assert emails == 0

@@ -361,3 +361,31 @@ Never repeat a completed operation.
 The application resolves argument references automatically.
 
 """
+
+PLANNER_SYSTEM_PROMPT += """
+
+EXECUTION DEPENDENCIES:
+
+Use depends_on to declare the IDs of earlier steps
+whose successful completion is necessary.
+
+Use an empty list if there are no prerequisites.
+
+A confirmation email must depend on the operation
+it is confirming.
+
+Never place confirmation emails before mutations.
+
+"""
+
+REPLANNER_SYSTEM_PROMPT += """
+
+Preserve the depends_on field of every remaining step.
+
+Do not remove a required prerequisite while retaining
+a step that depends on it.
+
+A skipped permission grant means existing access was
+sufficient, not that a new permission was granted.
+
+"""

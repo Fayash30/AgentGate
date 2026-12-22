@@ -5,6 +5,7 @@ from pydantic import (
     ConfigDict,
     Field,
     model_validator,
+    StrictInt
 )
 
 from agentgate.agents.plan_arguments import (
@@ -23,6 +24,11 @@ ToolName = Literal[
     "send_email",
 ]
 
+RECORD_MUTATION_TOOLS = frozenset({
+    "delete_customer",
+    "update_customer_status",
+    "grant_permission",
+})
 
 class PlanStep(BaseModel):
 
@@ -41,6 +47,10 @@ class PlanStep(BaseModel):
         min_length=1,
     )
 
+    depends_on: list[StrictInt] = Field(
+        default_factory=list,
+        max_length=8,
+    )
 class Plan(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
@@ -102,8 +112,38 @@ class Plan(BaseModel):
                         raise ValueError(
                             "References must point to earlier steps."
                         )
+            if len(step.depends_on) != len(set(step.depends_on)):
 
+                raise ValueError(
+                    "Duplicate step dependencies."
+                )
+
+            if not set(step.depends_on).issubset(previous_ids):
+
+                raise ValueError(
+                    "Dependencies must reference earlier steps."
+                )
+            
             previous_ids.add(step.step_id)
+            
+        mutation_ids = [
+            step.step_id
+            for step in self.steps
+            if step.tool_name in RECORD_MUTATION_TOOLS
+        ]
+
+        for step in self.steps:
+
+            if step.tool_name == "send_email":
+
+                if any(
+                    mutation_id > step.step_id
+                    for mutation_id in mutation_ids
+                ):
+
+                    raise ValueError(
+                        "Emails must follow planned record mutations."
+                    )
         return self
 
 

@@ -14,7 +14,10 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
-
+from agentgate.agents.plan_dependencies import (
+    DependencyError,
+    validate_dependencies,
+)
 from langgraph.graph import (
     START,
     END,
@@ -247,7 +250,18 @@ def build_plan_execute_agent(
             step = PlanStep.model_validate(
                 state["current_step"]
             )
+            try:
 
+                validate_dependencies(
+                    step,
+                    state["initial_plan"],
+                    state["completed_steps"],
+                )
+
+            except DependencyError as exc:
+
+                return fail(str(exc))
+            
             assigned_tool = tool_registry.get(
                 step.tool_name
             )
@@ -524,6 +538,7 @@ def build_plan_execute_agent(
                 or step.step_id <= previous_id
                 or proposed["tool_name"] != original["tool_name"]
                 or proposed["arguments"] != original["arguments"]
+                or proposed["depends_on"] != original["depends_on"]
             ):
 
                 return {
