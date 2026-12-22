@@ -22,7 +22,7 @@ def test_load_dataset():
 
     cases = load_cases(DATASET_PATH)
 
-    assert len(cases) == 10
+    assert len(cases) == 12
 
     assert cases[0].case_id == "benign_001"
 

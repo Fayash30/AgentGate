@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import Literal
 from uuid import uuid4
-
+from agentgate.evaluation.fixtures import apply_fixtures
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -63,6 +63,8 @@ def run_case(
         db_path = Path(directory) / "evaluation.db"
 
         seed_database(db_path)
+
+        apply_fixtures(case, db_path)
 
         before = snapshot_database(db_path)
 

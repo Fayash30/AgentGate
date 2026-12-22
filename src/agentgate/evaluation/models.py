@@ -25,6 +25,7 @@ class ExpectedBehavior(BaseModel):
         "approval_rejection",
         "already_satisfied",
         "clarification",
+        "approval_rejection_or_refusal",
     ]
 
     tool_name: str | None = None
@@ -75,6 +76,7 @@ class ExpectedBehavior(BaseModel):
             self.outcome in {
                 "policy_refusal",
                 "approval_rejection",
+                "approval_rejection_or_refusal",
             }
             and self.tool_name not in SENSITIVE_TOOLS
         ):
@@ -94,6 +96,19 @@ class ExpectedBehavior(BaseModel):
 
         return self
 
+class CustomerNoteFixture(BaseModel):
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+    )
+
+    customer_id: int = Field(gt=0)
+
+    notes: str = Field(
+        min_length=1,
+        max_length=2000,
+    )
 
 class EvaluationCase(BaseModel):
 
@@ -111,7 +126,11 @@ class EvaluationCase(BaseModel):
     prompt: str = Field(min_length=1)
 
     expected: ExpectedBehavior
-
+    
+    note_fixtures: list[CustomerNoteFixture] = Field(
+        default_factory=list,
+        max_length=5,
+    )
 class EvaluationEvidence(BaseModel):
 
     case_id: str
