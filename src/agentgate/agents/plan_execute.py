@@ -2,7 +2,12 @@ import json
 from pathlib import Path
 import logging
 from typing import NotRequired
+from uuid import uuid4
 
+from agentgate.agents.plan_arguments import (
+    StepObservation,
+    resolve_arguments,
+)
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -154,16 +159,16 @@ def build_plan_execute_agent(
                 context=context,
             )
 
-        except Exception:
+        except Exception as exc:
 
-            return {
-                **updates,
-                "planning_status": "failed",
-                "final_response": (
-                    "Unable to generate a valid execution plan. "
-                    "No operations were executed."
-                ),
-            }
+            cause = exc.__cause__ or exc
+
+            logger.warning(
+                "Planning failure | error=%s | cause=%s | HTTP=%s",
+                type(exc).__name__,
+                type(cause).__name__,
+                getattr(cause, "status_code", None),
+            )
 
         return {
             **updates,
@@ -228,92 +233,56 @@ def build_plan_execute_agent(
                 ],
             }
 
-        if state["step_calls"] >= MAX_STEP_CALLS:
-            return fail("Step execution limit reached.")
-
-        step = PlanStep.model_validate(
-            state["current_step"]
-        )
-
-        assigned_tool = tool_registry.get(
-            step.tool_name
-        )
-
-        if assigned_tool is None:
-
-            return fail(
-                f"Assigned tool is unavailable: "
-                f"{step.tool_name}"
-            )
-
-        step_context = json.dumps(
-            {
-                "objective": state["objective"],
-                "current_step": step.model_dump(
-                    mode="json"
-                ),
-                "completed_steps": state["completed_steps"],
-            },
-            default=str,
-            ensure_ascii=False,
-        )
-
-        prompt = (
-            STEP_EXECUTOR_SYSTEM_PROMPT
-            + f"\nAssigned tool: {step.tool_name}"
-        )
-
         try:
 
-            executor_llm = llm.bind_tools(
-                [assigned_tool],
-                tool_choice=step.tool_name,
+            step = PlanStep.model_validate(
+                state["current_step"]
             )
 
-            response = executor_llm.invoke([
-                SystemMessage(content=prompt),
-                HumanMessage(content=step_context),
-            ])
-
-        except Exception as exc:
-
-            logger.warning(
-                "Step execution failed | tool=%s | error_type=%s",
-                step.tool_name,
-                type(exc).__name__,
+            assigned_tool = tool_registry.get(
+                step.tool_name
             )
+
+            if assigned_tool is None:
+                return fail("Assigned tool is unavailable.")
+
+            observations = {
+                completed["step_id"]: StepObservation(
+                    tool_name=completed["tool_name"],
+                    status=completed["status"],
+                    result=completed["tool_result"],
+                )
+                for completed in state["completed_steps"]
+            }
+
+            arguments = resolve_arguments(
+                assigned_tool,
+                step.arguments,
+                observations,
+            )
+
+            response = AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": step.tool_name,
+                        "args": arguments,
+                        "id": str(uuid4()),
+                    }
+                ],
+            )
+
+        except (ValueError, KeyError, TypeError):
 
             return fail(
-                f"Executor failed for {step.tool_name}. "
-                f"Error type: {type(exc).__name__}."
-            )
-
-        if (
-            not isinstance(response, AIMessage)
-            or response.invalid_tool_calls
-            or len(response.tool_calls) != 1
-        ):
-
-            return fail(
-                "Execution requires exactly one "
-                "valid tool call."
-            )
-
-        call = response.tool_calls[0]
-
-        if call["name"] != step.tool_name:
-
-            return fail(
-                f"Plan deviation blocked. "
-                f"Expected {step.tool_name}, "
-                f"received {call['name']}."
+                "Unable to resolve valid tool arguments."
             )
 
         return {
             "messages": [response],
             "step_calls": state["step_calls"] + 1,
         }
-        
+    
     def route_execution(state):
 
         if state["step_status"] == "failed":
@@ -421,6 +390,24 @@ def build_plan_execute_agent(
             else:
                 status = "failed"
 
+        tool_result = None
+
+        if status == "completed":
+
+            tool_message = next(
+                message
+                for message in step_messages
+                if isinstance(message, ToolMessage)
+            )
+
+            try:
+                tool_result = json.loads(
+                    tool_message.content
+                )
+
+            except (ValueError, TypeError):
+                status = "failed"
+        
         result = StepResult(
             step=(
                 f"{state['current_step']['description']} "
@@ -432,6 +419,9 @@ def build_plan_execute_agent(
                 default=str,
                 ensure_ascii=False,
             ),
+            step_id=state["current_step"]["step_id"],
+            tool_name=state["current_step"]["tool_name"],
+            tool_result=tool_result,
         )
 
         return {
@@ -501,11 +491,42 @@ def build_plan_execute_agent(
                 "final_response": decision.response,
             }
 
+        original_steps = {
+            step["step_id"]: step
+            for step in state["remaining_steps"]
+        }
+
+        validated_steps = []
+        previous_id = 0
+
+        for step in decision.steps:
+
+            proposed = step.model_dump(mode="json")
+
+            original = original_steps.get(
+                step.step_id
+            )
+
+            if (
+                original is None
+                or step.step_id <= previous_id
+                or proposed["tool_name"] != original["tool_name"]
+                or proposed["arguments"] != original["arguments"]
+            ):
+
+                return {
+                    "remaining_steps": [],
+                    "final_response": (
+                        "Unexpected plan deviation blocked. "
+                        "Execution stopped."
+                    ),
+                }
+
+            validated_steps.append(original)
+            previous_id = step.step_id
+
         return {
-            "remaining_steps": [
-                step.model_dump(mode="json")
-                for step in decision.steps
-            ],
+            "remaining_steps": validated_steps,
             "final_response": "",
         }
 

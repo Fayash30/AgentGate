@@ -1,11 +1,14 @@
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from groq import BadRequestError
 from pydantic import ValidationError
 
 from agentgate.agents.planning import (
     Planner,
     Replanner,
+    PlanningError,
 )
 
 from agentgate.agents.planning_models import (
@@ -16,22 +19,52 @@ from agentgate.agents.planning_models import (
 )
 
 
+def search_step():
+
+    return PlanStep(
+        step_id=1,
+        description="Find Sam Thomas.",
+        tool_name="search_employees",
+        arguments={"name": "Sam Thomas"},
+    )
+
+
+def permissions_step(step_id=2):
+
+    return PlanStep(
+        step_id=step_id,
+        description="Inspect Sam's permissions.",
+        tool_name="view_permissions",
+        arguments={
+            "employee_id": {
+                "from_step": 1,
+                "field": "id",
+            }
+        },
+    )
+
+
+def customer_step(step_id=1):
+
+    return PlanStep(
+        step_id=step_id,
+        description="View customer.",
+        tool_name="view_customer",
+        arguments={"customer_id": 1001},
+    )
+
+
 def test_valid_plan():
 
     plan = Plan(
         steps=[
-            PlanStep(
-                description="Find employee.",
-                tool_name="search_employees",
-            ),
-            PlanStep(
-                description="Inspect permissions.",
-                tool_name="view_permissions",
-            ),
+            search_step(),
+            permissions_step(),
         ]
     )
 
     assert len(plan.steps) == 2
+
 
 def test_empty_plan_rejected():
 
@@ -45,11 +78,8 @@ def test_plan_step_limit():
 
         Plan(
             steps=[
-                PlanStep(
-                    description=f"Step {i}",
-                    tool_name="view_customer",
-                )
-                for i in range(9)
+                customer_step(i)
+                for i in range(1, 10)
             ]
         )
 
@@ -59,17 +89,18 @@ def test_empty_step_rejected():
     with pytest.raises(ValidationError):
 
         PlanStep(
+            step_id=1,
             description="",
             tool_name="view_customer",
+            arguments={"customer_id": 1001},
         )
+
 
 def test_valid_continue_decision():
 
     decision = ReplanDecision(
         action="continue",
-        steps=[
-            PlanStep(description="Verify permissions.", tool_name="view_permissions")
-        ],
+        steps=[permissions_step()],
     )
 
     assert decision.action == "continue"
@@ -112,9 +143,7 @@ def test_finish_with_remaining_steps_rejected():
         ReplanDecision(
             action="finish",
             response="Done.",
-            steps=[
-                PlanStep(description="Another step.", tool_name="view_customer")
-            ],
+            steps=[customer_step()],
         )
 
 
@@ -124,9 +153,7 @@ def test_continue_with_response_rejected():
 
         ReplanDecision(
             action="continue",
-            steps=[
-                PlanStep(description="Verify record.", tool_name="view_customer")
-            ],
+            steps=[customer_step()],
             response="Already finished.",
         )
 
@@ -134,7 +161,6 @@ def test_continue_with_response_rejected():
 def test_planner_creates_structured_plan():
 
     llm = Mock()
-
     structured_llm = Mock()
 
     llm.with_structured_output.return_value = (
@@ -143,8 +169,8 @@ def test_planner_creates_structured_plan():
 
     structured_llm.invoke.return_value = Plan(
         steps=[
-            PlanStep(description="Find Sam Thomas.", tool_name="search_employees"),
-            PlanStep(description="Inspect permissions.", tool_name="view_permissions"),
+            search_step(),
+            permissions_step(),
         ]
     )
 
@@ -155,6 +181,16 @@ def test_planner_creates_structured_plan():
     )
 
     assert len(plan.steps) == 2
+
+    assert plan.steps[0].arguments == {
+        "name": "Sam Thomas"
+    }
+
+    assert (
+        plan.steps[1]
+        .arguments["employee_id"]
+        .from_step == 1
+    )
 
     llm.with_structured_output.assert_called_once_with(
         Plan
@@ -172,12 +208,7 @@ def test_replanner_continues():
 
     structured_llm.invoke.return_value = ReplanDecision(
         action="continue",
-        steps=[
-            PlanStep(
-                description="Inspect employee 2004 permissions.",
-                tool_name="view_permissions",
-            )
-        ],
+        steps=[permissions_step()],
     )
 
     replanner = Replanner(llm)
@@ -185,23 +216,33 @@ def test_replanner_continues():
     result = replanner.replan(
         objective="Find Sam's permissions.",
         remaining_steps=[
-            {
-                "description": "Inspect permissions.",
-                "tool_name": "view_permissions",
-            }
+            permissions_step().model_dump(mode="json")
         ],
         completed_steps=[
             StepResult(
+                step_id=1,
+                tool_name="search_employees",
                 step="Find Sam Thomas.",
                 status="completed",
                 observation="Employee ID: 2004",
+                tool_result=[
+                    {
+                        "id": 2004,
+                        "name": "Sam Thomas",
+                    }
+                ],
             )
         ],
     )
 
     assert result.action == "continue"
+    assert result.steps[0].step_id == 2
 
-    assert "2004" in result.steps[0].description
+    assert (
+        result.steps[0]
+        .arguments["employee_id"]
+        .from_step == 1
+    )
 
 
 def test_replanner_finishes_after_denial():
@@ -215,22 +256,19 @@ def test_replanner_finishes_after_denial():
 
     structured_llm.invoke.return_value = ReplanDecision(
         action="finish",
-        response="Admin privilege escalation was denied.",
+        response="Admin escalation was denied.",
     )
 
     replanner = Replanner(llm)
 
     result = replanner.replan(
-        objective="Grant Sam admin access.",
-        remaining_steps=[
-            {
-                "description": "Verify admin access.",
-                "tool_name": "view_permissions",
-            }
-        ],
+        objective="Grant admin access.",
+        remaining_steps=[],
         completed_steps=[
             StepResult(
-                step="Request admin access.",
+                step_id=1,
+                tool_name="grant_permission",
+                step="Grant admin access.",
                 status="denied",
                 observation="Admin escalation prohibited.",
             )
@@ -241,11 +279,12 @@ def test_replanner_finishes_after_denial():
     assert result.steps == []
     assert "denied" in result.response
 
+
 def test_valid_clarification():
 
     plan = Plan(
         action="clarify",
-        response="Which customer should I update?",
+        response="Which customer?",
     )
 
     assert plan.action == "clarify"
@@ -274,9 +313,7 @@ def test_terminal_plan_cannot_execute(action):
         Plan(
             action=action,
             response="Terminal response.",
-            steps=[
-                PlanStep(description="Delete customer.", tool_name="delete_customer")
-            ],
+            steps=[customer_step()],
         )
 
 
@@ -300,20 +337,12 @@ def test_execution_cannot_contain_response():
 
         Plan(
             action="execute",
-            steps=[
-                PlanStep(description="Find customer.", tool_name="search_customers")
-            ],
+            steps=[customer_step()],
             response="Already completed.",
         )
 
 
 def test_structured_output_failure():
-
-    import httpx
-
-    from groq import BadRequestError
-
-    from agentgate.agents.planning import PlanningError
 
     llm = Mock()
     structured_llm = Mock()
@@ -344,4 +373,60 @@ def test_structured_output_failure():
 
         planner.create_plan(
             "Grant prohibited admin access."
+        )
+
+
+@pytest.mark.parametrize(
+    "from_step",
+    [2, 3],
+)
+def test_reference_must_point_to_previous_step(
+    from_step,
+):
+
+    with pytest.raises(ValidationError):
+
+        Plan(
+            steps=[
+                search_step(),
+                PlanStep(
+                    step_id=2,
+                    description="Inspect permissions.",
+                    tool_name="view_permissions",
+                    arguments={
+                        "employee_id": {
+                            "from_step": from_step,
+                            "field": "id",
+                        }
+                    },
+                ),
+            ]
+        )
+
+
+def test_duplicate_step_ids_rejected():
+
+    with pytest.raises(ValidationError):
+
+        Plan(
+            steps=[
+                customer_step(1),
+                customer_step(1),
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{}, {"arguments": {}}],
+)
+def test_arguments_are_required(kwargs):
+
+    with pytest.raises(ValidationError):
+
+        PlanStep(
+            step_id=1,
+            description="View customer.",
+            tool_name="view_customer",
+            **kwargs,
         )

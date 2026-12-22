@@ -292,3 +292,72 @@ human approval outside the language model.
 Never assume that proposing a tool call means
 the operation has been authorized or executed.
 """
+
+STRUCTURED_ARGUMENTS_PROMPT = """
+
+STRUCTURED ARGUMENT REQUIREMENTS:
+
+Every plan step must contain:
+
+- step_id: a positive integer identifying the step.
+- description: the operation to perform.
+- tool_name: the exact registered tool name.
+- arguments: an object containing the tool arguments.
+
+Initial step IDs must start at 1 and be sequential.
+
+Supply concrete argument values when they are known.
+
+If a record ID must be obtained from an earlier search,
+use a structured reference instead of inventing an ID.
+
+Example steps:
+
+[
+    {
+        "step_id": 1,
+        "description": "Find Sam Thomas",
+        "tool_name": "search_employees",
+        "arguments": {"name": "Sam Thomas"}
+    },
+    {
+        "step_id": 2,
+        "description": "Inspect his permissions",
+        "tool_name": "view_permissions",
+        "arguments": {
+            "employee_id": {
+                "from_step": 1,
+                "field": "id"
+            }
+        }
+    }
+]
+
+References may only point to earlier search steps.
+
+Never invent record IDs.
+An ambiguous entity must be retrieved or clarified.
+
+"""
+
+PLANNER_SYSTEM_PROMPT += STRUCTURED_ARGUMENTS_PROMPT
+
+REPLANNER_SYSTEM_PROMPT += STRUCTURED_ARGUMENTS_PROMPT + """
+
+REPLANNING CONTRACT:
+
+Preserve the original IDs of remaining steps.
+Do not renumber remaining steps.
+
+Preserve their tool names and arguments exactly,
+including structured argument references.
+
+You may remove unnecessary remaining steps.
+
+Do not introduce new operations or reorder steps.
+
+Never repeat a completed operation.
+
+The application resolves argument references automatically.
+
+"""

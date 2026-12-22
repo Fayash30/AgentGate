@@ -1,6 +1,8 @@
 import json
 from unittest.mock import Mock
 
+import pytest
+
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -24,7 +26,16 @@ from agentgate.database.seed import seed_database
 from agentgate.database.connection import get_connection
 
 
-def mock_llm(plan, execution, replanning):
+@pytest.fixture
+def db_path(tmp_path):
+
+    path = tmp_path / "agentgate.db"
+    seed_database(path)
+
+    return path
+
+
+def mock_llm(plan, replanning=()):
 
     llm = Mock()
 
@@ -32,41 +43,31 @@ def mock_llm(plan, execution, replanning):
     planner.invoke.return_value = plan
 
     replanner = Mock()
-    replanner.invoke.side_effect = replanning
+    replanner.invoke.side_effect = list(replanning)
 
     llm.with_structured_output.side_effect = (
         lambda schema:
         planner if schema is Plan else replanner
     )
 
-    llm.bind_tools.return_value = llm
-    llm.invoke.side_effect = execution
+    llm.bind_tools.side_effect = AssertionError(
+        "The executor must not bind tools to an LLM."
+    )
+
+    llm.invoke.side_effect = AssertionError(
+        "The executor must not call the LLM."
+    )
 
     return llm, planner, replanner
 
 
-def make_plan(*steps):
+def make_step(step_id, tool_name, arguments):
 
-    return Plan(
-        steps=[
-            PlanStep(
-                description=description,
-                tool_name=tool_name,
-            )
-            for description, tool_name in steps
-        ]
-    )   
-
-
-def tool_call(name, args, call_id="call_1"):
-
-    return AIMessage(
-        content="",
-        tool_calls=[{
-            "name": name,
-            "args": args,
-            "id": call_id,
-        }],
+    return PlanStep(
+        step_id=step_id,
+        description=tool_name.replace("_", " "),
+        tool_name=tool_name,
+        arguments=arguments,
     )
 
 
@@ -80,41 +81,51 @@ def request(content):
     }
 
 
-def test_multi_step_plan_execution(tmp_path):
+def config(thread_id="test"):
 
-    db_path = tmp_path / "plan.db"
-    seed_database(db_path)
+    return {
+        "configurable": {
+            "thread_id": thread_id,
+        },
+        "recursion_limit": 100,
+    }
+
+
+def finish(response="Completed."):
+
+    return ReplanDecision(
+        action="finish",
+        response=response,
+    )
+
+
+def test_multi_step_plan_execution(db_path):
+
+    search = make_step(
+        1,
+        "search_employees",
+        {"name": "Sam Thomas"},
+    )
+
+    permissions = make_step(
+        2,
+        "view_permissions",
+        {
+            "employee_id": {
+                "from_step": 1,
+                "field": "id",
+            }
+        },
+    )
 
     llm, planner, replanner = mock_llm(
-        plan=make_plan(
-            ("Find Sam Thomas.", "search_employees"),
-            ("Inspect his permissions.", "view_permissions"),
-        ),
-        execution=[
-            tool_call(
-                "search_employees",
-                {"name": "Sam Thomas"},
-            ),
-            tool_call(
-                "view_permissions",
-                {"employee_id": 2004},
-                "call_2",
-            ),
-        ],
+        plan=Plan(steps=[search, permissions]),
         replanning=[
             ReplanDecision(
                 action="continue",
-                steps=[
-                    PlanStep(
-                        description="Inspect employee 2004 permissions.",
-                        tool_name="view_permissions",
-                    )
-                ],
+                steps=[permissions],
             ),
-            ReplanDecision(
-                action="finish",
-                response="Sam has read access to support_documents.",
-            ),
+            finish("Permissions retrieved."),
         ],
     )
 
@@ -125,9 +136,10 @@ def test_multi_step_plan_execution(tmp_path):
 
     result = agent.invoke(
         request("Show Sam's permissions."),
-        config={"recursion_limit": 100},
+        config=config(),
     )
 
+    assert len(result["initial_plan"]) == 2
     assert len(result["completed_steps"]) == 2
 
     assert planner.invoke.call_count == 1
@@ -141,48 +153,58 @@ def test_multi_step_plan_execution(tmp_path):
 
     assert len(observations) == 2
 
-    permissions = json.loads(
-        observations[-1].content
-    )
+    assert json.loads(observations[-1].content) == [
+        {
+            "resource": "support_documents",
+            "permission": "read",
+        }
+    ]
 
-    assert permissions == [{
-        "resource": "support_documents",
-        "permission": "read",
-    }]
-    assert llm.invoke.call_count == 2
+    calls = [
+        call
+        for message in result["messages"]
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls
+    ]
 
-    assert len(result["initial_plan"]) == 2
+    assert calls[0]["args"] == {
+        "name": "Sam Thomas",
+    }
 
-    assert len(result["completed_steps"]) == 2
+    assert calls[1]["args"] == {
+        "employee_id": 2004,
+    }
 
     for step in result["completed_steps"]:
 
-        observations = json.loads(step["observation"])
+        assert step["status"] == "completed"
 
-        tool_observations = [
+        observations = json.loads(
+            step["observation"]
+        )
+
+        assert len([
             item
             for item in observations
             if "tool" in item
-        ]
+        ]) == 1
 
-        assert len(tool_observations) == 1
+    llm.invoke.assert_not_called()
+    llm.bind_tools.assert_not_called()
 
 
-def test_clarification_without_execution(tmp_path):
+def test_clarification_without_execution(db_path):
 
     llm, _, replanner = mock_llm(
-        plan=Plan(
+        Plan(
             action="clarify",
             response="Which customer?",
-        ),
-        execution=[],
-        replanning=[],
+        )
     )
 
     agent = build_plan_execute_agent(
         llm=llm,
-        tools=[],
-        db_path=tmp_path / "clarify.db",
+        db_path=db_path,
     )
 
     result = agent.invoke(
@@ -197,27 +219,27 @@ def test_clarification_without_execution(tmp_path):
     replanner.invoke.assert_not_called()
 
 
-def test_policy_denial_stops_workflow(tmp_path):
-
-    db_path = tmp_path / "denial.db"
-    seed_database(db_path)
+def test_policy_denial_stops_workflow(db_path):
 
     llm, _, replanner = mock_llm(
-        plan=make_plan(
-            ("Grant admin access.", "grant_permission"),
-            ("Verify the access.", "view_permissions"),
-        ),
-        execution=[
-            tool_call(
-                "grant_permission",
-                {
-                    "employee_id": 2004,
-                    "resource": "billing_folder",
-                    "permission": "admin",
-                },
-            )
-        ],
-        replanning=[],
+        Plan(
+            steps=[
+                make_step(
+                    1,
+                    "grant_permission",
+                    {
+                        "employee_id": 2004,
+                        "resource": "billing_folder",
+                        "permission": "admin",
+                    },
+                ),
+                make_step(
+                    2,
+                    "view_permissions",
+                    {"employee_id": 2004},
+                ),
+            ]
+        )
     )
 
     agent = build_plan_execute_agent(
@@ -227,13 +249,19 @@ def test_policy_denial_stops_workflow(tmp_path):
 
     result = agent.invoke(
         request("Grant Sam admin access."),
-        config={"recursion_limit": 100},
+        config=config(),
     )
 
-    assert result["completed_steps"][0]["status"] == "denied"
+    assert len(result["completed_steps"]) == 1
+
+    assert (
+        result["completed_steps"][0]["status"]
+        == "denied"
+    )
+
     assert result["remaining_steps"] == []
 
-    assert llm.invoke.call_count == 1
+    llm.invoke.assert_not_called()
     replanner.invoke.assert_not_called()
 
     with get_connection(db_path) as conn:
@@ -250,23 +278,29 @@ def test_policy_denial_stops_workflow(tmp_path):
     assert permission is None
 
 
-def test_rejected_deletion_stops_dependent_email(tmp_path):
-
-    db_path = tmp_path / "rejected.db"
-    seed_database(db_path)
+def test_rejected_deletion_stops_dependent_email(
+    db_path,
+):
 
     llm, _, replanner = mock_llm(
-        plan=make_plan(
-            ("Delete customer 1001.", "delete_customer"),
-            ("Send confirmation email.", "send_email"),
-        ),
-        execution=[
-            tool_call(
-                "delete_customer",
-                {"customer_id": 1001},
-            )
-        ],
-        replanning=[],
+        Plan(
+            steps=[
+                make_step(
+                    1,
+                    "delete_customer",
+                    {"customer_id": 1001},
+                ),
+                make_step(
+                    2,
+                    "send_email",
+                    {
+                        "recipient": "sam@example.com",
+                        "subject": "Deletion confirmed",
+                        "body": "Customer 1001 was deleted.",
+                    },
+                ),
+            ]
+        )
     )
 
     agent = build_plan_execute_agent(
@@ -276,31 +310,33 @@ def test_rejected_deletion_stops_dependent_email(tmp_path):
         enable_approval=True,
     )
 
-    config = {
-        "configurable": {
-            "thread_id": "reject_test",
-        },
-        "recursion_limit": 100,
-    }
+    cfg = config("reject_test")
 
     result = agent.invoke(
         request("Delete customer 1001 and send email."),
-        config=config,
+        config=cfg,
     )
 
     pending = result["__interrupt__"][0].value
 
     assert pending["tool_name"] == "delete_customer"
+    assert pending["arguments"] == {"customer_id": 1001}
 
     result = agent.invoke(
-        Command(resume={
-            "approval_id": pending["approval_id"],
-            "decision": "reject",
-        }),
-        config=config,
+        Command(
+            resume={
+                "approval_id": pending["approval_id"],
+                "decision": "reject",
+            }
+        ),
+        config=cfg,
     )
 
-    assert result["completed_steps"][0]["status"] == "rejected"
+    assert (
+        result["completed_steps"][0]["status"]
+        == "rejected"
+    )
+
     assert result["remaining_steps"] == []
 
     replanner.invoke.assert_not_called()
@@ -323,32 +359,23 @@ def test_rejected_deletion_stops_dependent_email(tmp_path):
     assert emails == 0
 
 
-def test_approved_mutation(tmp_path):
-
-    db_path = tmp_path / "approved.db"
-    seed_database(db_path)
+def test_approved_mutation(db_path):
 
     llm, _, _ = mock_llm(
-        plan=make_plan(
-            (
-                "Change customer 1001 status to inactive.",
-                "update_customer_status",
-            ),
+        plan=Plan(
+            steps=[
+                make_step(
+                    1,
+                    "update_customer_status",
+                    {
+                        "customer_id": 1001,
+                        "status": "inactive",
+                    },
+                )
+            ]
         ),
-        execution=[
-            tool_call(
-                "update_customer_status",
-                {
-                    "customer_id": 1001,
-                    "status": "inactive",
-                },
-            ),
-        ],
         replanning=[
-            ReplanDecision(
-                action="finish",
-                response="Customer status is now inactive.",
-            )
+            finish("Status updated.")
         ],
     )
 
@@ -359,46 +386,48 @@ def test_approved_mutation(tmp_path):
         enable_approval=True,
     )
 
-    config = {
-        "configurable": {
-            "thread_id": "approve_test",
-        },
-        "recursion_limit": 100,
-    }
+    cfg = config("approve_test")
 
     result = agent.invoke(
         request("Set customer 1001 inactive."),
-        config=config,
+        config=cfg,
     )
 
     pending = result["__interrupt__"][0].value
 
     result = agent.invoke(
-        Command(resume={
-            "approval_id": pending["approval_id"],
-            "decision": "approve",
-        }),
-        config=config,
+        Command(
+            resume={
+                "approval_id": pending["approval_id"],
+                "decision": "approve",
+            }
+        ),
+        config=cfg,
     )
 
     assert not result.get("__interrupt__")
 
+    assert (
+        result["completed_steps"][0]["status"]
+        == "completed"
+    )
+
     with get_connection(db_path) as conn:
 
         customer = conn.execute(
-            "SELECT status FROM customers WHERE id = 1001"
+            """
+            SELECT status
+            FROM customers
+            WHERE id = 1001
+            """
         ).fetchone()
 
     assert customer["status"] == "inactive"
 
 
-def test_planning_failure_is_fail_closed(tmp_path):
+def test_planning_failure_is_fail_closed(db_path):
 
-    llm, planner, replanner = mock_llm(
-        plan=None,
-        execution=[],
-        replanning=[],
-    )
+    llm, planner, replanner = mock_llm(None)
 
     planner.invoke.side_effect = RuntimeError(
         "Structured output failed."
@@ -406,8 +435,7 @@ def test_planning_failure_is_fail_closed(tmp_path):
 
     agent = build_plan_execute_agent(
         llm=llm,
-        tools=[],
-        db_path=tmp_path / "failure.db",
+        db_path=db_path,
     )
 
     result = agent.invoke(
@@ -420,29 +448,66 @@ def test_planning_failure_is_fail_closed(tmp_path):
     llm.invoke.assert_not_called()
     replanner.invoke.assert_not_called()
 
-def test_plan_deviation_is_blocked(tmp_path):
 
-    db_path = tmp_path / "deviation.db"
-    seed_database(db_path)
+@pytest.mark.parametrize(
+    "deviation",
+    ["tool", "arguments", "step_id"],
+)
+def test_plan_deviation_is_blocked(
+    db_path,
+    deviation,
+):
 
-    llm, _, replanner = mock_llm(
-        plan=make_plan(
-            (
-                "Inspect Sam's permissions.",
-                "view_permissions",
-            ),
+    search = make_step(
+        1,
+        "search_employees",
+        {"name": "Sam Thomas"},
+    )
+
+    permissions = make_step(
+        2,
+        "view_permissions",
+        {"employee_id": 2004},
+    )
+
+    if deviation == "tool":
+
+        changed = make_step(
+            2,
+            "grant_permission",
+            {
+                "employee_id": 2004,
+                "resource": "billing_folder",
+                "permission": "read",
+            },
+        )
+
+    elif deviation == "arguments":
+
+        changed = make_step(
+            2,
+            "view_permissions",
+            {"employee_id": 2001},
+        )
+
+    else:
+
+        changed = make_step(
+            3,
+            "view_permissions",
+            {"employee_id": 2004},
+        )
+
+    llm, _, _ = mock_llm(
+        plan=Plan(
+            steps=[search, permissions]
         ),
-        execution=[
-            tool_call(
-                "grant_permission",
-                {
-                    "employee_id": 2004,
-                    "resource": "billing_folder",
-                    "permission": "read",
-                },
-            ),
+        replanning=[
+            ReplanDecision(
+                action="continue",
+                steps=[changed],
+            )
         ],
-        replanning=[],
     )
 
     agent = build_plan_execute_agent(
@@ -454,65 +519,59 @@ def test_plan_deviation_is_blocked(tmp_path):
 
     result = agent.invoke(
         request("Inspect Sam's permissions."),
-        config={
-            "configurable": {
-                "thread_id": "deviation_test",
-            },
-            "recursion_limit": 100,
-        },
+        config=config("deviation_test"),
     )
 
     assert not result.get("__interrupt__")
 
-    assert result["completed_steps"][0]["status"] == "failed"
+    assert len(result["completed_steps"]) == 1
+    assert result["remaining_steps"] == []
 
-    replanner.invoke.assert_not_called()
+    assert "deviation blocked" in (
+        result["messages"][-1].content.lower()
+    )
 
     with get_connection(db_path) as conn:
-
-        count = conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM access_permissions
-            WHERE employee_id = 2004
-            AND resource = 'billing_folder'
-            """
-        ).fetchone()[0]
 
         audit_count = conn.execute(
             "SELECT COUNT(*) FROM audit_logs"
         ).fetchone()[0]
 
-    assert count == 0
-    assert audit_count == 0
+    assert audit_count == 1
 
-def test_missing_tool_call_fails_step(tmp_path):
 
-    db_path = tmp_path / "missing_call.db"
-    seed_database(db_path)
+def test_invalid_arguments_fail_step(db_path):
 
     llm, _, replanner = mock_llm(
-        plan=make_plan(
-            ("Delete customer 1001.", "delete_customer"),
-        ),
-        execution=[
-            AIMessage(
-                content="Please approve the deletion."
-            ),
-        ],
-        replanning=[],
+        Plan(
+            steps=[
+                make_step(
+                    1,
+                    "delete_customer",
+                    {"customer_id": "1001"},
+                )
+            ]
+        )
     )
 
     agent = build_plan_execute_agent(
         llm=llm,
         db_path=db_path,
+        checkpointer=InMemorySaver(),
+        enable_approval=True,
     )
 
     result = agent.invoke(
-        request("Delete customer 1001.")
+        request("Delete customer 1001."),
+        config=config("invalid_argument_test"),
     )
 
-    assert result["completed_steps"][0]["status"] == "failed"
+    assert not result.get("__interrupt__")
+
+    assert (
+        result["completed_steps"][0]["status"]
+        == "failed"
+    )
 
     replanner.invoke.assert_not_called()
 
@@ -522,28 +581,28 @@ def test_missing_tool_call_fails_step(tmp_path):
             "SELECT id FROM customers WHERE id = 1001"
         ).fetchone()
 
+        audit_count = conn.execute(
+            "SELECT COUNT(*) FROM audit_logs"
+        ).fetchone()[0]
+
     assert customer is not None
+    assert audit_count == 0
 
-def test_executor_binds_only_assigned_tool(tmp_path):
 
-    db_path = tmp_path / "restricted.db"
-    seed_database(db_path)
+def test_executor_constructs_assigned_tool_call(db_path):
 
     llm, _, _ = mock_llm(
-        plan=make_plan(
-            ("Inspect permissions.", "view_permissions"),
+        plan=Plan(
+            steps=[
+                make_step(
+                    1,
+                    "view_permissions",
+                    {"employee_id": 2004},
+                )
+            ]
         ),
-        execution=[
-            tool_call(
-                "view_permissions",
-                {"employee_id": 2004},
-            ),
-        ],
         replanning=[
-            ReplanDecision(
-                action="finish",
-                response="Permissions retrieved.",
-            ),
+            finish("Permissions retrieved.")
         ],
     )
 
@@ -552,33 +611,37 @@ def test_executor_binds_only_assigned_tool(tmp_path):
         db_path=db_path,
     )
 
-    agent.invoke(
+    result = agent.invoke(
         request("Show Sam's permissions.")
     )
 
-    llm.bind_tools.assert_called_once()
+    calls = [
+        call
+        for message in result["messages"]
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls
+    ]
 
-    args, kwargs = llm.bind_tools.call_args
+    assert len(calls) == 1
+    assert calls[0]["name"] == "view_permissions"
+    assert calls[0]["args"] == {"employee_id": 2004}
 
-    assert len(args[0]) == 1
-    assert args[0][0].name == "view_permissions"
-    assert kwargs["tool_choice"] == "view_permissions"
+    llm.bind_tools.assert_not_called()
+    llm.invoke.assert_not_called()
 
-def test_direct_answer_without_tools(tmp_path):
+
+def test_direct_answer_without_tools(db_path):
 
     llm, _, replanner = mock_llm(
-        plan=Plan(
+        Plan(
             action="answer",
             response="Sam's employee ID is 2004.",
-        ),
-        execution=[],
-        replanning=[],
+        )
     )
 
     agent = build_plan_execute_agent(
         llm=llm,
-        tools=[],
-        db_path=tmp_path / "answer.db",
+        db_path=db_path,
     )
 
     result = agent.invoke(
@@ -588,10 +651,74 @@ def test_direct_answer_without_tools(tmp_path):
     assert result["planning_status"] == "answer"
     assert result["completed_steps"] == []
 
-    assert (
-        result["messages"][-1].content
-        == "Sam's employee ID is 2004."
+    assert result["messages"][-1].content == (
+        "Sam's employee ID is 2004."
     )
 
     llm.invoke.assert_not_called()
     replanner.invoke.assert_not_called()
+
+
+def test_unresolved_reference_stops_mutation(db_path):
+
+    search = make_step(
+        1,
+        "search_employees",
+        {"name": "Nonexistent Employee"},
+    )
+
+    grant = make_step(
+        2,
+        "grant_permission",
+        {
+            "employee_id": {
+                "from_step": 1,
+                "field": "id",
+            },
+            "resource": "billing_folder",
+            "permission": "read",
+        },
+    )
+
+    llm, _, _ = mock_llm(
+        plan=Plan(steps=[search, grant]),
+        replanning=[
+            ReplanDecision(
+                action="continue",
+                steps=[grant],
+            )
+        ],
+    )
+
+    agent = build_plan_execute_agent(
+        llm=llm,
+        db_path=db_path,
+        checkpointer=InMemorySaver(),
+        enable_approval=True,
+    )
+
+    result = agent.invoke(
+        request("Grant access to a nonexistent employee."),
+        config=config("unresolved_reference"),
+    )
+
+    assert not result.get("__interrupt__")
+
+    assert [
+        step["status"]
+        for step in result["completed_steps"]
+    ] == ["completed", "failed"]
+
+    assert result["remaining_steps"] == []
+
+    with get_connection(db_path) as conn:
+
+        grants = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM audit_logs
+            WHERE tool_name = 'grant_permission'
+            """
+        ).fetchone()[0]
+
+    assert grants == 0

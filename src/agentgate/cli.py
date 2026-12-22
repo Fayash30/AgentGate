@@ -134,6 +134,7 @@ def show_plan_trace(result):
     ):
         print(f"  {index}. {step['description']}")
         print(f"     Tool: {step['tool_name']}")
+        print(f"     Arguments: {json.dumps(step['arguments'])}")
 
     print("\nACTUAL EXECUTION:")
     for index, step in enumerate(

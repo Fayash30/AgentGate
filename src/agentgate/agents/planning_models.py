@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, Any
 
 from pydantic import (
     BaseModel,
@@ -7,6 +7,10 @@ from pydantic import (
     model_validator,
 )
 
+from agentgate.agents.plan_arguments import (
+    ArgumentValue,
+    ResultReference,
+)
 
 ToolName = Literal[
     "search_customers",
@@ -24,6 +28,8 @@ class PlanStep(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    step_id: int = Field(gt=0, strict=True)
+
     description: str = Field(
         min_length=1,
         max_length=1000,
@@ -31,6 +37,9 @@ class PlanStep(BaseModel):
 
     tool_name: ToolName
 
+    arguments: dict[str, ArgumentValue] = Field(
+        min_length=1,
+    )
 
 class Plan(BaseModel):
 
@@ -76,7 +85,25 @@ class Plan(BaseModel):
                 raise ValueError(
                     "Terminal decisions require a response."
                 )
+        previous_ids = set()
 
+        for index, step in enumerate(self.steps, start=1):
+
+            if step.step_id != index:
+                raise ValueError(
+                    "Initial step IDs must be sequential."
+                )
+
+            for value in step.arguments.values():
+
+                if isinstance(value, ResultReference):
+
+                    if value.from_step not in previous_ids:
+                        raise ValueError(
+                            "References must point to earlier steps."
+                        )
+
+            previous_ids.add(step.step_id)
         return self
 
 
@@ -96,7 +123,11 @@ class StepResult(BaseModel):
 
     observation: str
 
+    step_id: int
+    tool_name: ToolName
+    tool_result: Any = None
 
+    
 class ReplanDecision(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
