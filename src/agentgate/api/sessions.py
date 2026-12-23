@@ -238,6 +238,7 @@ class SessionManager:
             architecture=session.architecture,
             request_id=session.request_id,
             status=status,
+            failure=session.failure,
             prompt=prompt,
             response=(
                 "" if pending is not None else response
@@ -259,62 +260,62 @@ class SessionManager:
             ),
         )
 
-@staticmethod
-def failure_to_http(failure: ExecutionFailure):
+    @staticmethod
+    def failure_to_http(failure: ExecutionFailure):
 
-    headers = {}
+        headers = {}
 
-    if failure.retry_at is not None:
-        headers["Retry-After"] = format_datetime(
-            failure.retry_at,
-            usegmt=True,
+        if failure.retry_at is not None:
+            headers["Retry-After"] = format_datetime(
+                failure.retry_at,
+                usegmt=True,
+            )
+
+        return HTTPException(
+            status_code=(
+                429
+                if failure.code == "provider_rate_limit"
+                else 502
+            ),
+            detail=failure.message,
+            headers=headers,
         )
 
-    return HTTPException(
-        status_code=(
-            429
-            if failure.code == "provider_rate_limit"
-            else 502
-        ),
-        detail=failure.message,
-        headers=headers,
-    )
 
+    def invoke(self, session: Session, input_data):
 
-def invoke(self, session: Session, input_data):
+        try:
 
-    try:
+            session.agent.invoke(
+                input_data,
+                config=session.config,
+            )
 
-        session.agent.invoke(
-            input_data,
-            config=session.config,
-        )
+            view = self.build_view(session)
 
-        view = self.build_view(session)
+        except Exception as exc:
 
-    except Exception as exc:
+            session.failed = True
+            session.failure = classify_failure(exc)
 
-        session.failed = True
-        session.failure = classify_failure(exc)
+            logger.warning(
+                "Agent execution failed: %s | code=%s",
+                type(exc).__name__,
+                session.failure.code,
+            )
 
-        logger.warning(
-            "Agent execution failed: %s | code=%s",
-            type(exc).__name__,
-            session.failure.code,
-        )
+            raise self.failure_to_http(
+                session.failure
+            ) from exc
 
-        raise self.failure_to_http(
-            session.failure
-        ) from exc
+        if (
+            view.failure is not None
+            and view.failure.code == "provider_rate_limit"
+        ):
 
-    if (
-        view.failure is not None
-        and view.failure.code == "provider_rate_limit"
-    ):
+            raise self.failure_to_http(view.failure)
 
-        raise self.failure_to_http(view.failure)
-
-    return view
+        return view
 
     def send_message(
         self,
