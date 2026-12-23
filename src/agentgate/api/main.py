@@ -10,7 +10,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from agentgate.config import settings
 from agentgate.database.connection import get_connection
 from agentgate.database.schema import initialize_database
+from agentgate.api.sessions import SessionManager
 
+from agentgate.api.schemas import (
+    SessionCreate,
+    ChatRequest,
+    SessionView,
+)
+
+from agentgate.safety.approval import ApprovalResponse
 
 DASHBOARD_DB = settings.resolved_database_path.with_name(
     "dashboard.db"
@@ -19,6 +27,7 @@ DASHBOARD_DB = settings.resolved_database_path.with_name(
 
 def create_app(
     db_path: Path | None = None,
+    llm=None,
 ) -> FastAPI:
 
     database_path = (
@@ -40,7 +49,12 @@ def create_app(
     )
 
     app.state.db_path = database_path
+    manager = SessionManager(
+        db_path=database_path,
+        llm=llm,
+    )
 
+    app.state.session_manager = manager
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -136,6 +150,53 @@ def create_app(
             "count": len(logs),
             "logs": logs,
         }
+
+    @app.post(
+        "/api/sessions",
+        response_model=SessionView,
+        status_code=201,
+    )
+    def create_session(request: SessionCreate):
+
+        return manager.create(
+            request.architecture
+        )
+
+    @app.get(
+        "/api/sessions/{session_id}",
+        response_model=SessionView,
+    )
+    def retrieve_session(session_id: str):
+
+        return manager.get_view(session_id)
+
+    @app.post(
+        "/api/sessions/{session_id}/messages",
+        response_model=SessionView,
+    )
+    def send_message(
+        session_id: str,
+        request: ChatRequest,
+    ):
+
+        return manager.send_message(
+            session_id,
+            request.prompt,
+        )
+
+    @app.post(
+        "/api/sessions/{session_id}/approval",
+        response_model=SessionView,
+    )
+    def resolve_approval(
+        session_id: str,
+        request: ApprovalResponse,
+    ):
+
+        return manager.resolve_approval(
+            session_id,
+            request,
+        )
 
     return app
 

@@ -1,0 +1,67 @@
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from agentgate.safety.approval import ApprovalRequest
+
+
+Architecture = Literal["react", "plan_execute"]
+
+
+class SessionCreate(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    architecture: Architecture
+
+
+class ChatRequest(BaseModel):
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    prompt: str = Field(
+        min_length=1,
+        max_length=5000,
+    )
+
+
+class SessionView(BaseModel):
+
+    session_id: str
+    architecture: Architecture
+    request_id: str | None = None
+
+    status: Literal[
+        "idle",
+        "completed",
+        "awaiting_approval",
+        "error",
+    ]
+
+    prompt: str = ""
+    response: str = ""
+
+    pending_approval: ApprovalRequest | None = None
+
+    planning_status: str | None = None
+
+    initial_plan: list[dict] = Field(
+        default_factory=list
+    )
+
+    completed_steps: list[dict] = Field(
+        default_factory=list
+    )
+
+    tool_calls: list[dict] = Field(
+        default_factory=list
+    )
+
+    tool_results: list[dict] = Field(
+        default_factory=list
+    )
+
+    plan_deviation_blocked: bool = False
