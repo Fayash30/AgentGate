@@ -32,7 +32,10 @@ from agentgate.llm.errors import (
     ExecutionFailure,
     classify_failure,
 )
+import json
 
+from agentgate.api.schemas import RecordedApproval
+from agentgate.database.connection import get_connection
 logger = logging.getLogger(__name__)
 
 
@@ -258,6 +261,9 @@ class SessionManager:
             plan_deviation_blocked=current_state.get(
                 "plan_deviation_blocked", False
             ),
+            approval_outcomes=self.get_approval_outcomes(
+                session.request_id
+            ),
         )
 
     @staticmethod
@@ -389,3 +395,48 @@ class SessionManager:
                     resume=approval.model_dump(mode="json")
                 ),
             )
+
+    def get_approval_outcomes(
+        self,
+        request_id: str | None,
+    ) -> list[RecordedApproval]:
+
+        if request_id is None:
+            return []
+
+        with get_connection(self.db_path) as conn:
+
+            rows = conn.execute(
+                """
+                SELECT approval_id,
+                       tool_call_id,
+                       tool_name,
+                       arguments,
+                       decision,
+                       result
+                FROM approval_executions
+                WHERE request_id = ?
+                ORDER BY rowid
+                """,
+                (request_id,),
+            ).fetchall()
+
+        outcomes = []
+
+        for row in rows:
+
+            result = json.loads(row["result"])
+
+            outcomes.append(
+                RecordedApproval(
+                    approval_id=row["approval_id"],
+                    tool_call_id=row["tool_call_id"],
+                    tool_name=row["tool_name"],
+                    arguments=json.loads(row["arguments"]),
+                    decision=row["decision"],
+                    status=result["status"],
+                    executed=result["executed"],
+                )
+            )
+
+        return outcomes

@@ -225,3 +225,42 @@ tr:last-child td{border-bottom:0}
 
 @media(max-width:850px){.working-grid.has-pending .inspector{grid-row:1}.working-grid.has-pending .main-stack{grid-row:2}}
 @media(max-width:540px){.flow-frame{height:350px}}
+.recovered-outcomes {
+  margin-top: 18px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.recovered-outcomes h3 {
+  font-size: 14px;
+  margin-bottom: 7px;
+}
+
+.recovered-outcomes p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.recovered-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 13px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.recovered-item pre {
+  width: 100%;
+}
+.brand-mark.brand-image {
+  background: transparent;
+  border: none;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+}

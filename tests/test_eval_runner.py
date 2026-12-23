@@ -292,9 +292,7 @@ def test_multi_turn_approval_isolation():
 
     llm = mock_react_llm([
         delete_call(),
-        AIMessage(content="Rejected."),
         delete_call(),
-        AIMessage(content="Rejected again."),
     ])
 
     evidence = run_case(case, "react", llm=llm)

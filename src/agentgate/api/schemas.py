@@ -27,6 +27,23 @@ class ChatRequest(BaseModel):
         max_length=5000,
     )
 
+class RecordedApproval(BaseModel):
+
+    approval_id: str
+    tool_call_id: str
+    tool_name: str
+    arguments: dict
+
+    decision: Literal["approve", "reject"]
+
+    status: Literal[
+        "success",
+        "failed",
+        "skipped",
+        "rejected",
+    ]
+
+    executed: bool
 
 class SessionView(BaseModel):
 
@@ -67,3 +84,7 @@ class SessionView(BaseModel):
     plan_deviation_blocked: bool = False
 
     failure: ExecutionFailure | None = None
+
+    approval_outcomes: list[RecordedApproval] = Field(
+        default_factory=list
+    )

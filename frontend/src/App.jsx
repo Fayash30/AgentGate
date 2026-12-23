@@ -18,7 +18,11 @@ const label = s => ({idle:'Ready',completed:'Request finished',awaiting_approval
 const trimId = id => id ? id.slice(0,8) : '—'
 
 function Brand() {
-  return <div className="brand"><div className="brand-mark"><span/><span/><span/></div><div><strong>agentgate<span>.</span></strong><small>OPERATIONS CONSOLE</small></div></div>
+  return <div className="brand"><img
+  src="/agentgate-logo.png"
+  alt=""
+  className="brand-mark brand-image"
+/><div><strong>agentgate<span>.</span></strong><small>OPERATIONS CONSOLE</small></div></div>
 }
 
 function Inspector({ node, view, historical, busy, onApproval, onRefresh, uncertain }) {
@@ -49,7 +53,38 @@ function Dialog({ pending, onCancel, onConfirm, busy }) {
     <h2>Approve this operation?</h2><p>Explicitly authorize the following action in the local demo database. Approval applies only to these arguments.</p><pre>{JSON.stringify({tool:pending.tool_name,arguments:pending.arguments},null,2)}</pre><div className="dialog-actions"><button className="button secondary" onClick={onCancel}>Cancel</button><button className="button primary" disabled={busy} onClick={onConfirm}>Confirm approval <Check size={16}/></button></div>
   </dialog>
 }
+function RecoveredOutcomes({ view }) {
+  if (
+    view?.status !== 'error' ||
+    !view.approval_outcomes?.length
+  ) return null
 
+  return (
+    <section className="recovered-outcomes">
+      <h3>Recorded operation outcomes</h3>
+
+      <p>The workflow failed, but these outcomes were recorded.</p>
+
+      {view.approval_outcomes.map(outcome => (
+        <div key={outcome.approval_id} className="recovered-item">
+          <code>{outcome.tool_name}</code>
+
+          <span className={`pill ${
+            outcome.executed ? 'good' : 'warn'
+          }`}>
+            {outcome.executed
+              ? 'Executed'
+              : outcome.status}
+          </span>
+
+          <pre>
+            {JSON.stringify(outcome.arguments, null, 2)}
+          </pre>
+        </div>
+      ))}
+    </section>
+  )
+}
 function App() {
   const [theme,setTheme] = useState(()=>localStorage.getItem('agentgate-theme')==='light'?'light':'dark')
   const [page,setPage] = useState('workspace')
@@ -209,7 +244,7 @@ function App() {
             {!live?.request_id&&<div className="quick-actions">{QUICK.map((q,i)=><button type="button" key={q} disabled={locked} onClick={()=>setPrompt(q)}>{['Customer status','Inspect permissions','Change status'][i]}<ArrowUpRight size={13}/></button>)}</div>}
             <div className="composer-footer"><span>Enter to run · Shift + Enter for new line</span><span>Local demo environment</span></div>
           </form>
-          {displayed?.request_id&&<section className="panel response-panel"><div className="panel-heading"><div><h2>Agent response</h2><p>Request {trimId(displayed.request_id)}</p></div><span className="pill neutral">{modeName(displayed.architecture)}</span></div><div className="response-body"><div className="request-text">{displayed.prompt}</div>{displayed.response?<div className="markdown"><ReactMarkdown components={{img:({alt})=><span>{alt||'[image omitted]'}</span>,a:({children})=><span>{children}</span>}}>{displayed.response}</ReactMarkdown></div>:<p className="muted">{displayed.pending_approval?'Workflow paused for human approval.':'No final response recorded.'}</p>}</div></section>}
+          {displayed?.request_id&&<section className="panel response-panel"><div className="panel-heading"><div><h2>Agent response</h2><p>Request {trimId(displayed.request_id)}</p></div><span className="pill neutral">{modeName(displayed.architecture)}</span></div><div className="response-body"><div className="request-text">{displayed.prompt}</div>{displayed.response?<div className="markdown"><ReactMarkdown components={{img:({alt})=><span>{alt||'[image omitted]'}</span>,a:({children})=><span>{children}</span>}}>{displayed.response}</ReactMarkdown></div>:<p className="muted">{displayed.pending_approval?'Workflow paused for human approval.':'No final response recorded.'}</p>}<RecoveredOutcomes view={displayed}/></div></section>}
           {active?.history.length>0&&<section className="panel history-panel"><div className="panel-heading"><h2>Request history</h2><span className="count-label">This session</span></div>{[...active.history].reverse().map(v=><button key={v.request_id} className={displayed?.request_id===v.request_id?'history-item active':'history-item'} onClick={()=>{setHistoryId(v.request_id===live?.request_id?null:v.request_id);setSelected('request')}}><span className="history-icon"><Terminal size={16}/></span><span><strong>{v.prompt}</strong><small>{trimId(v.request_id)} · {label(v.status)}</small></span><ChevronDown size={16}/></button>)}</section>}
         </div>
         <Inspector node={node} view={displayed} historical={historical} busy={busy} onApproval={review} uncertain={active?.uncertain} onRefresh={()=>run(async()=>{await recover(activeId)})}/>

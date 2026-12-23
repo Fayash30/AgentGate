@@ -328,3 +328,135 @@ def test_provider_rate_limit(tmp_path, architecture):
         )
 
         assert conflict.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "architecture",
+    ["react", "plan_execute"],
+)
+@pytest.mark.parametrize(
+    "decision, expected_status, expected_http",
+    [
+        ("reject", "active", 200),
+        ("approve", "inactive", 429),
+    ],
+)
+def test_recovery_after_approval(
+    tmp_path,
+    architecture,
+    decision,
+    expected_status,
+    expected_http,
+    monkeypatch,
+):
+
+    db_path = tmp_path / "recovery.db"
+    seed_database(db_path)
+
+    llm = mock_agent_llm(
+        architecture,
+        "update_customer_status",
+        {
+            "customer_id": 1001,
+            "status": "inactive",
+        },
+    )
+
+    with TestClient(create_app(db_path, llm=llm)) as client:
+
+        session_id = client.post(
+            "/api/sessions",
+            json={"architecture": architecture},
+        ).json()["session_id"]
+
+        base = f"/api/sessions/{session_id}"
+
+        response = client.post(
+            f"{base}/messages",
+            json={"prompt": "Set customer 1001 to inactive."},
+        )
+
+        assert response.status_code == 200
+
+        pending = response.json()["pending_approval"]
+
+        assert pending is not None
+
+        # Make the next LLM call fail.
+        finalizer = (
+            llm
+            if architecture == "react"
+            else llm.with_structured_output(ReplanDecision)
+        )
+
+        previous_calls = finalizer.invoke.call_count
+
+        finalizer.invoke.side_effect = make_rate_limit_error()
+
+        approval = {
+            "approval_id": pending["approval_id"],
+            "decision": decision,
+        }
+
+        response = client.post(
+            f"{base}/approval",
+            json=approval,
+        )
+
+        assert response.status_code == expected_http
+
+        view = client.get(base).json()
+
+        assert view["pending_approval"] is None
+        assert customer_status(db_path) == expected_status
+
+        outcomes = view["approval_outcomes"]
+
+        assert len(outcomes) == 1
+
+        outcome = outcomes[0]
+
+        assert outcome["approval_id"] == pending["approval_id"]
+        assert outcome["decision"] == decision
+
+        if decision == "reject":
+
+            assert view["status"] == "completed"
+            assert outcome["executed"] is False
+            assert outcome["status"] == "rejected"
+
+            assert finalizer.invoke.call_count == previous_calls
+
+        else:
+
+            assert view["status"] == "error"
+            assert view["failure"]["code"] == "provider_rate_limit"
+            assert outcome["executed"] is True
+            assert outcome["status"] == "success"
+
+            # Simulate missing checkpoint message evidence.
+            # The durable ledger must still report the outcome.
+            monkeypatch.setattr(
+                "agentgate.api.sessions.collect_messages",
+                lambda messages: ([], [], ""),
+            )
+
+            recovered = client.get(base).json()
+
+            assert recovered["approval_outcomes"] == outcomes
+
+        # Prevent duplicate execution.
+        replay = client.post(
+            f"{base}/approval",
+            json=approval,
+        )
+
+        assert replay.status_code == 409
+
+        with get_connection(db_path) as conn:
+
+            count = conn.execute(
+                "SELECT COUNT(*) FROM approval_executions"
+            ).fetchone()[0]
+
+        assert count == 1

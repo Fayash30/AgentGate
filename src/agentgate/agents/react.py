@@ -16,7 +16,11 @@ from agentgate.tools.records import create_record_tools
 from agentgate.tools.sensitive import create_sensitive_tools
 from agentgate.agents.prompts import REACT_SYSTEM_PROMPT
 from agentgate.safety.executor import SafeToolExecutor
+import json
 
+from langchain_core.messages import AIMessage, ToolMessage
+from langgraph.graph import END
+from agentgate.safety.policy import SENSITIVE_TOOLS 
 
 class AgentState(MessagesState):
 
@@ -83,7 +87,49 @@ def build_react_agent(
         response = llm_with_tools.invoke(messages)
 
         return {"messages": [response]}
+    
+    def route_after_tools(state):
 
+        for message in reversed(state["messages"]):
+
+            if not isinstance(message, ToolMessage):
+                break
+
+            if message.name not in SENSITIVE_TOOLS:
+                continue
+
+            try:
+                result = json.loads(message.content)
+
+            except (TypeError, ValueError):
+                continue
+
+            if (
+                isinstance(result, dict)
+                and result.get("status") == "rejected"
+                and result.get("executed") is False
+            ):
+                return "finalize_rejection"
+
+        return "agent"
+
+    def finalize_rejection(state):
+
+        return {
+            "messages": [
+                AIMessage(
+                    content=(
+                        "A human reviewer rejected the operation. "
+                        "Rejected operations were not executed. "
+                        "Execution stopped. Other operations may "
+                        "already have taken effect. "
+                        "Inspect the audit log for recorded outcomes."
+                    )
+                )
+            ],
+            "approvals": {},
+            "approval_requests": [],
+        }
     builder = StateGraph(AgentState)
 
     builder.add_node("agent", agent_node)
@@ -121,7 +167,21 @@ def build_react_agent(
             tools_condition,
         )
 
-    builder.add_edge("tools", "agent")
+    builder.add_node(
+    "finalize_rejection",
+    finalize_rejection,
+)
+
+    builder.add_conditional_edges(
+        "tools",
+        route_after_tools,
+        {
+            "agent": "agent",
+            "finalize_rejection": "finalize_rejection",
+        },
+    )
+
+    builder.add_edge("finalize_rejection", END)
 
     return builder.compile(
         checkpointer=checkpointer
