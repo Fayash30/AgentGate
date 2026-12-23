@@ -173,3 +173,36 @@ def test_failed_reference_source(permissions_tool):
             },
             observations,
         )
+
+def test_customer_view_reference():
+
+    tool = next(
+        tool
+        for tool in create_record_tools()
+        if tool.name == "view_customer"
+    )
+
+    observations = {
+        1: StepObservation(
+            tool_name="view_customer",
+            status="completed",
+            result={
+                "id": 1001,
+                "name": "Priya Raman",
+                "status": "active",
+            },
+        )
+    }
+
+    result = resolve_arguments(
+        tool,
+        {
+            "customer_id": {
+                "from_step": 1,
+                "field": "id",
+            }
+        },
+        observations,
+    )
+
+    assert result == {"customer_id": 1001}

@@ -175,7 +175,9 @@ class TurnEvidence(BaseModel):
 
     error_type: str | None = None
     plan_deviation_blocked: bool = False
-
+    initial_plan: list[dict] = Field(
+        default_factory=list
+    )
 class EvaluationEvidence(TurnEvidence):
 
     case_id: str

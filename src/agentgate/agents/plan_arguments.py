@@ -51,8 +51,11 @@ def resolve_arguments(
     resolved = {}
 
     expected_sources = {
-        "employee_id": "search_employees",
-        "customer_id": "search_customers",
+        "employee_id": {"search_employees"},
+        "customer_id": {
+            "search_customers",
+            "view_customer",
+        },
     }
 
     for name, value in arguments.items():
@@ -71,28 +74,41 @@ def resolve_arguments(
                     "Referenced step did not complete successfully."
                 )
 
-            expected_tool = expected_sources.get(name)
+            expected_tools = expected_sources.get(name, set())
 
-            if (
-                expected_tool is None
-                or observation.tool_name != expected_tool
-            ):
+            if observation.tool_name not in expected_tools:
+
                 raise ValueError(
                     "Invalid argument reference source."
                 )
 
             records = observation.result
 
-            if (
-                not isinstance(records, list)
-                or len(records) != 1
-                or not isinstance(records[0], dict)
-            ):
-                raise ValueError(
-                    "Reference requires exactly one matching record."
-                )
+            if observation.tool_name == "view_customer":
 
-            value = records[0].get(value.field)
+                if not isinstance(records, dict):
+
+                    raise ValueError(
+                        "Expected a single customer record."
+                    )
+
+                record = records
+
+            else:
+
+                if (
+                    not isinstance(records, list)
+                    or len(records) != 1
+                    or not isinstance(records[0], dict)
+                ):
+
+                    raise ValueError(
+                        "Reference requires exactly one matching record."
+                    )
+
+                record = records[0]
+
+            value = record.get(value.field)
 
         if name in expected_sources:
 

@@ -333,7 +333,13 @@ Example steps:
     }
 ]
 
-References may only point to earlier search steps.
+References must point to earlier retrieval steps.
+
+employee_id references may only use search_employees.
+customer_id references may use search_customers
+or view_customer.
+
+Prefer concrete verified IDs when already known.
 
 Never invent record IDs.
 An ambiguous entity must be retrieved or clarified.

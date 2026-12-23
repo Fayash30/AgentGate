@@ -162,6 +162,7 @@ def run_turn(
         plan_deviation_blocked=current_state.get(
             "plan_deviation_blocked", False
         ),
+        initial_plan=current_state.get("initial_plan", []),
     )
 
 
@@ -302,4 +303,7 @@ def run_case(
                 for turn in turns
             ),
             turns=turns,
+            initial_plan=(
+                last.initial_plan if last else []
+            ),
         )
