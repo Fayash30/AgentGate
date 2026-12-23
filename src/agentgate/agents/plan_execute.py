@@ -42,7 +42,7 @@ from agentgate.agents.planning_models import (
 from agentgate.agents.planning_prompts import (
     STEP_EXECUTOR_SYSTEM_PROMPT,
 )
-
+from agentgate.llm.errors import classify_failure
 logger = logging.getLogger(__name__)
 
 MAX_TOTAL_STEPS = 12
@@ -70,6 +70,7 @@ class PlanExecuteState(MessagesState):
     final_response: str
     approval_requests: NotRequired[list[dict]]
     plan_deviation_blocked: bool
+    provider_failure: NotRequired[dict | None]
 
 def build_plan_execute_agent(
     llm=None,
@@ -156,6 +157,7 @@ def build_plan_execute_agent(
             "final_response": "",
             "initial_plan": [],
             "plan_deviation_blocked": False,
+            "provider_failure": None,
         }
 
         try:
@@ -176,9 +178,16 @@ def build_plan_execute_agent(
                 getattr(cause, "status_code", None),
             )
 
+            failure = classify_failure(exc)
+
             return {
                 **updates,
                 "planning_status": "failed",
+                "provider_failure": (
+                    failure.model_dump(mode="json")
+                    if failure.code == "provider_rate_limit"
+                    else None
+                ),
                 "final_response": (
                     "Planning failed. No operations were executed."
                 ),
@@ -501,10 +510,17 @@ def build_plan_execute_agent(
                 ],
             )
 
-        except Exception:
+        except Exception as exc:
+
+            failure = classify_failure(exc)
 
             return {
                 "remaining_steps": [],
+                "provider_failure": (
+                    failure.model_dump(mode="json")
+                    if failure.code == "provider_rate_limit"
+                    else None
+                ),
                 "final_response": (
                     "Replanning failed. Execution stopped. "
                     "Previously completed operations may "

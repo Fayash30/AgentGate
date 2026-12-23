@@ -26,7 +26,12 @@ from agentgate.safety.approval import (
     ApprovalRequest,
     ApprovalResponse,
 )
+from email.utils import format_datetime
 
+from agentgate.llm.errors import (
+    ExecutionFailure,
+    classify_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +49,7 @@ class Session:
     failed: bool = False
 
     lock: Any = field(default_factory=RLock)
+    failure: ExecutionFailure | None = None
 
 
 class SessionManager:
@@ -106,6 +112,7 @@ class SessionManager:
             session_id=session_id,
             architecture=architecture,
             status="idle",
+            failure=session.failure,
         )
 
     def get_session(self, session_id: str):
@@ -179,7 +186,17 @@ class SessionManager:
         current_state = (
             state if current_messages else {}
         )
+        provider_failure = current_state.get(
+            "provider_failure"
+        )
 
+        if provider_failure is not None:
+
+            session.failure = ExecutionFailure.model_validate(
+                provider_failure
+            )
+
+            session.failed = True
         calls, results, response = collect_messages(
             current_messages
         )
@@ -242,33 +259,62 @@ class SessionManager:
             ),
         )
 
-    def invoke(self, session: Session, input_data):
+@staticmethod
+def failure_to_http(failure: ExecutionFailure):
 
-        try:
+    headers = {}
 
-            session.agent.invoke(
-                input_data,
-                config=session.config,
-            )
+    if failure.retry_at is not None:
+        headers["Retry-After"] = format_datetime(
+            failure.retry_at,
+            usegmt=True,
+        )
 
-            return self.build_view(session)
+    return HTTPException(
+        status_code=(
+            429
+            if failure.code == "provider_rate_limit"
+            else 502
+        ),
+        detail=failure.message,
+        headers=headers,
+    )
 
-        except Exception as exc:
 
-            session.failed = True
+def invoke(self, session: Session, input_data):
 
-            logger.warning(
-                "Agent execution failed: %s",
-                type(exc).__name__,
-            )
+    try:
 
-            raise HTTPException(
-                status_code=502,
-                detail=(
-                    "Agent execution failed. "
-                    "Inspect the audit log and start a new session."
-                ),
-            ) from exc
+        session.agent.invoke(
+            input_data,
+            config=session.config,
+        )
+
+        view = self.build_view(session)
+
+    except Exception as exc:
+
+        session.failed = True
+        session.failure = classify_failure(exc)
+
+        logger.warning(
+            "Agent execution failed: %s | code=%s",
+            type(exc).__name__,
+            session.failure.code,
+        )
+
+        raise self.failure_to_http(
+            session.failure
+        ) from exc
+
+    if (
+        view.failure is not None
+        and view.failure.code == "provider_rate_limit"
+    ):
+
+        raise self.failure_to_http(view.failure)
+
+    return view
 
     def send_message(
         self,

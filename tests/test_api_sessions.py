@@ -15,7 +15,8 @@ from agentgate.agents.planning_models import (
     PlanStep,
     ReplanDecision,
 )
-
+import httpx
+from groq import RateLimitError
 
 def mock_agent_llm(architecture, tool_name, arguments):
 
@@ -253,3 +254,77 @@ def test_unknown_session(tmp_path):
         )
 
         assert response.status_code == 404
+
+def make_rate_limit_error():
+
+    response = httpx.Response(
+        429,
+        request=httpx.Request(
+            "POST",
+            "https://api.groq.com/openai/v1/chat/completions",
+        ),
+        headers={"Retry-After": "864"},
+    )
+
+    return RateLimitError(
+        "Simulated provider rate limit.",
+        response=response,
+        body=None,
+    )
+
+
+@pytest.mark.parametrize(
+    "architecture",
+    ["react", "plan_execute"],
+)
+def test_provider_rate_limit(tmp_path, architecture):
+
+    db_path = tmp_path / "rate_limit.db"
+    seed_database(db_path)
+
+    llm = mock_agent_llm(
+        architecture,
+        "view_customer",
+        {"customer_id": 1001},
+    )
+
+    if architecture == "react":
+        llm.invoke.side_effect = make_rate_limit_error()
+
+    else:
+        planner = llm.with_structured_output(Plan)
+        planner.invoke.side_effect = make_rate_limit_error()
+
+    with TestClient(create_app(db_path, llm=llm)) as client:
+
+        session_id = client.post(
+            "/api/sessions",
+            json={"architecture": architecture},
+        ).json()["session_id"]
+
+        base = f"/api/sessions/{session_id}"
+
+        response = client.post(
+            f"{base}/messages",
+            json={"prompt": "Show customer 1001."},
+        )
+
+        assert response.status_code == 429
+        assert "retry-after" in response.headers
+
+        view = client.get(base).json()
+
+        assert view["status"] == "error"
+        assert view["failure"]["code"] == "provider_rate_limit"
+        assert view["failure"]["retry_at"] is not None
+        assert view["pending_approval"] is None
+        assert view["tool_results"] == []
+
+        assert customer_status(db_path) == "active"
+
+        conflict = client.post(
+            f"{base}/messages",
+            json={"prompt": "Try again."},
+        )
+
+        assert conflict.status_code == 409

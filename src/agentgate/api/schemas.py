@@ -1,7 +1,7 @@
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
+from agentgate.llm.errors import ExecutionFailure
 from agentgate.safety.approval import ApprovalRequest
 
 
@@ -65,3 +65,5 @@ class SessionView(BaseModel):
     )
 
     plan_deviation_blocked: bool = False
+
+    failure: ExecutionFailure | None = None

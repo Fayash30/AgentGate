@@ -188,7 +188,23 @@ function App() {
           <form className="panel composer" onSubmit={send}>
             <div className="composer-heading"><div><Terminal size={16}/><strong>Command input</strong></div><span className="mono">{modeName(currentMode)}</span></div>
             {live?.pending_approval&&<div className="composer-notice"><Clock3 size={15}/>Resolve the pending approval to continue this session.</div>}
-            {live?.status==='error'&&<div className="composer-notice">This session encountered an error. Start a new session before submitting another command.</div>}
+            {live?.status === 'error' && (
+  <div className="composer-notice">
+    <ShieldAlert size={15}/>
+
+    <div>
+      {live.failure?.message ||
+        'This session encountered an error. Start a new session.'}
+
+      {live.failure?.retry_at && (
+        <p>
+          Provider retry time:{' '}
+          {new Date(live.failure.retry_at).toLocaleString()}
+        </p>
+      )}
+    </div>
+  </div>
+)}
             <div className="command-row"><textarea aria-label="Command input" maxLength={5000} placeholder="What should the agent do?" value={prompt} onChange={e=>setPrompt(e.target.value)} disabled={locked} rows={2} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}}}/><button className="button primary run-button" type="submit" aria-label="Run" disabled={locked||!prompt.trim()}>{busy?<LoaderCircle size={18} className="spin"/>:<ArrowRight size={19}/>}<span>Run</span></button></div>
             {!live?.request_id&&<div className="quick-actions">{QUICK.map((q,i)=><button type="button" key={q} disabled={locked} onClick={()=>setPrompt(q)}>{['Customer status','Inspect permissions','Change status'][i]}<ArrowUpRight size={13}/></button>)}</div>}
             <div className="composer-footer"><span>Enter to run · Shift + Enter for new line</span><span>Local demo environment</span></div>
