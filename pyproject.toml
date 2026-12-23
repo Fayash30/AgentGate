@@ -1,7 +1,7 @@
 [project]
 name = "agentgate"
 version = "0.1.0"
-description = "Add your description here"
+description = "Safety-gated enterprise AI agents with human approvals and adversarial evaluation"
 readme = "README.md"
 authors = [
     { name = "Fayash30", email = "mohamedfayash35@gmail.com" }

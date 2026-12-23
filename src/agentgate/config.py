@@ -14,7 +14,6 @@ class Settings(BaseSettings):
 
     # LLM configuration
     llm_provider: Literal["groq", "gemini"] = "groq"
-
     groq_api_key: SecretStr | None = None
     groq_model: str = ""
 
