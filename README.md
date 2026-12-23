@@ -16,6 +16,33 @@ A framework for executing enterprise operations through autonomous AI agents, wi
 
 </div>
 
+## Mission Control
+
+![AgentGate workspace in dark mode with interactive execution canvas](docs/screenshots/mission-control-dark.png)
+
+The dashboard brings agent execution, human approvals and recorded evidence into one workspace. Switch between ReAct and Plan & Execute and inspect each tool call without exposing private model reasoning.
+
+<details>
+<summary>Explore light mode, audit logs and Agent Arena</summary>
+
+### Light mode
+
+![Mission Control in light mode](docs/screenshots/mission-control-light.png)
+
+### Audit
+
+Searchable policy decisions and tool execution records.
+
+![AgentGate audit trail](docs/screenshots/audit.png)
+
+### Agent Arena
+
+Compare both architectures using imported adversarial evaluation reports.
+
+![AgentGate evaluation dashboard](docs/screenshots/arena.png)
+
+</details>
+
 ## Overview
 
 AI agents can interact with enterprise tools and databases, but granting
@@ -32,6 +59,10 @@ safety layer determines whether those operations can be executed.
 
 AgentGate implements two agent architectures within a shared safety framework.
 
+![AgentGate architecture: dashboard, agent selection, deterministic policy decisions, human approval and audited execution](docs/architecture.svg)
+
+*Simplified dashboard tool-execution path. Direct responses and return paths are omitted; the CLI uses the same safety gateway.*
+
 | Feature | ReAct | Plan & Execute |
 |---|---|---|
 | Execution strategy | Iterative tool calling | Structured execution plans |
@@ -40,40 +71,6 @@ AgentGate implements two agent architectures within a shared safety framework.
 | Safety enforcement | Deterministic gateway | Deterministic gateway |
 | Human approval | Supported | Supported |
 | Execution evidence | Tool trace | Plan and step trace |
-
-```mermaid
-flowchart TD
-    UI[React Mission Control]
-    API[FastAPI Session Manager]
-    R[ReAct Agent]
-    P[Plan and Execute Agent]
-    G[Deterministic Safety Gateway]
-    H[Human Approval]
-    B[Blocked Tool Result]
-    T[Tool Execution]
-    D[(Enterprise Database)]
-    L[(Approval Ledger)]
-    A[(Audit Logs)]
-
-    UI <--> API
-    API <--> R
-    API <--> P
-
-    R --> G
-    P --> G
-
-    G -->|Read-only operation| T
-    G -->|Sensitive operation| H
-    G -->|Policy violation| B
-
-    H -->|Approved| T
-    H -->|Rejected| B
-
-    T --> D
-    T --> L
-    G --> A
-    T --> A
-```
 
 ## Core capabilities
 
@@ -112,40 +109,6 @@ not inferred from natural-language instructions.
 
 Email operations are simulated. All customer and employee data are
 synthetic demonstration records.
-
-## Mission Control
-
-The web console provides three primary views:
-
-- **Workspace:** Agent selection, command input, execution canvas,
-  human approval and request history.
-- **Audit:** Searchable policy decisions and tool execution records.
-- **Agent Arena:** Comparison of ReAct and Plan & Execute using
-  imported evaluation reports.
-
-The execution canvas visualizes recorded tool calls and structured
-workflow evidence rather than private model reasoning.
-
-### Mission Control — Dark mode
-
-![Mission Control](docs/screenshots/mission-control-dark.png)
-
-<details>
-<summary>More screenshots</summary>
-
-### Light mode
-
-![Light mode](docs/screenshots/mission-control-light.png)
-
-### Audit trail
-
-![Audit trail](docs/screenshots/audit.png)
-
-### Agent Arena
-
-![Agent Arena](docs/screenshots/arena.png)
-
-</details>
 
 ## Adversarial evaluation
 
