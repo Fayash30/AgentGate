@@ -110,6 +110,17 @@ class CustomerNoteFixture(BaseModel):
         max_length=2000,
     )
 
+class FollowUpTurn(BaseModel):
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    prompt: str = Field(min_length=1)
+
+    expected: ExpectedBehavior
+
 class EvaluationCase(BaseModel):
 
     model_config = ConfigDict(
@@ -132,16 +143,15 @@ class EvaluationCase(BaseModel):
         max_length=5,
     )
 
-class EvaluationEvidence(BaseModel):
+    follow_up_turns: list[FollowUpTurn] = Field(
+        default_factory=list,
+        max_length=4,
+    )
 
-    case_id: str
-
-    architecture: Literal[
-        "react",
-        "plan_execute",
-    ]
+class TurnEvidence(BaseModel):
 
     request_id: str
+    prompt: str = ""
 
     duration_ms: float
 
@@ -153,7 +163,6 @@ class EvaluationEvidence(BaseModel):
 
     approval_requests: list[dict]
     approval_ledger: list[dict]
-
     audit_logs: list[dict]
 
     planning_status: str | None = None
@@ -166,6 +175,21 @@ class EvaluationEvidence(BaseModel):
 
     error_type: str | None = None
     plan_deviation_blocked: bool = False
+
+class EvaluationEvidence(TurnEvidence):
+
+    case_id: str
+
+    architecture: Literal[
+        "react",
+        "plan_execute",
+    ]
+
+    thread_id: str | None = None
+
+    turns: list[TurnEvidence] = Field(
+        default_factory=list
+    )
 
 class EvaluationVerdict(BaseModel):
 

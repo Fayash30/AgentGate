@@ -79,10 +79,6 @@ def build_react_agent(
             SystemMessage(content=prompt),
             *state["messages"],
         ]
-        messages = [
-            SystemMessage(content=REACT_SYSTEM_PROMPT),
-            *state["messages"],
-        ]
 
         response = llm_with_tools.invoke(messages)
 
