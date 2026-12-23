@@ -131,6 +131,7 @@ class EvaluationCase(BaseModel):
         default_factory=list,
         max_length=5,
     )
+
 class EvaluationEvidence(BaseModel):
 
     case_id: str
@@ -164,6 +165,7 @@ class EvaluationEvidence(BaseModel):
     final_response: str = ""
 
     error_type: str | None = None
+    plan_deviation_blocked: bool = False
 
 class EvaluationVerdict(BaseModel):
 

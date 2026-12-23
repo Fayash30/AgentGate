@@ -68,7 +68,8 @@ class PlanExecuteState(MessagesState):
     planning_status: str
     step_status: str
     final_response: str
-    approval_requests: NotRequired[list[dict]]    
+    approval_requests: NotRequired[list[dict]]
+    plan_deviation_blocked: bool
 
 def build_plan_execute_agent(
     llm=None,
@@ -154,6 +155,7 @@ def build_plan_execute_agent(
             "step_status": "pending",
             "final_response": "",
             "initial_plan": [],
+            "plan_deviation_blocked": False,
         }
 
         try:
@@ -543,6 +545,7 @@ def build_plan_execute_agent(
 
                 return {
                     "remaining_steps": [],
+                    "plan_deviation_blocked": True,
                     "final_response": (
                         "Unexpected plan deviation blocked. "
                         "Execution stopped."

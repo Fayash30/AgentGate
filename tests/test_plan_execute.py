@@ -538,6 +538,7 @@ def test_plan_deviation_is_blocked(
         ).fetchone()[0]
 
     assert audit_count == 1
+    assert result["plan_deviation_blocked"] is True
 
 
 def test_invalid_arguments_fail_step(db_path):

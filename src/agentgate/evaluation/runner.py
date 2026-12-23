@@ -160,4 +160,7 @@ def run_case(
             completed_steps=result.get("completed_steps", []),
             final_response=response,
             error_type=error_type,
+            plan_deviation_blocked=result.get(
+                "plan_deviation_blocked", False
+            ),
         )
