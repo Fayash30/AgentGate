@@ -256,6 +256,19 @@ class SessionManager:
             completed_steps=current_state.get(
                 "completed_steps", []
             ),
+            replanning_events=current_state.get(
+                "replanning_events", []
+            ),
+            remaining_step_ids=[
+                step["step_id"]
+                for step in current_state.get("remaining_steps", [])
+            ],
+            active_step_id=(
+                current_state.get("current_step", {}).get("step_id")
+                if pending is not None
+                and session.architecture == "plan_execute"
+                else None
+            ),
             tool_calls=calls,
             tool_results=results,
             plan_deviation_blocked=current_state.get(

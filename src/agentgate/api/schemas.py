@@ -73,6 +73,16 @@ class SessionView(BaseModel):
         default_factory=list
     )
 
+    replanning_events: list[dict] = Field(
+        default_factory=list
+    )
+
+    remaining_step_ids: list[int] = Field(
+        default_factory=list
+    )
+
+    active_step_id: int | None = None
+
     tool_calls: list[dict] = Field(
         default_factory=list
     )

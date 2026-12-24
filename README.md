@@ -22,6 +22,8 @@ A framework for executing enterprise operations through autonomous AI agents, wi
 
 The dashboard brings agent execution, human approvals and recorded evidence into one workspace. Switch between ReAct and Plan & Execute and inspect each tool call without exposing private model reasoning.
 
+For Plan & Execute, the **Plan lifecycle** panel also shows the original steps, recorded execution results, accepted or blocked replanning decisions, and deterministic stops. It distinguishes proposed steps from operations that actually ran.
+
 <details>
 <summary>Explore light mode, audit logs and Agent Arena</summary>
 

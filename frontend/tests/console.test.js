@@ -18,6 +18,17 @@ const plan = {
     { step_id: 3, tool_name: 'send_email', arguments: { recipient: 'sam@example.com' }, depends_on: [2] },
   ],
   completed_steps: [{ step_id: 1, tool_name: 'view_customer', status: 'completed', tool_result: { id: 1001 } }],
+  active_step_id: 2,
+  remaining_step_ids: [2, 3],
+  replanning_events: [{
+    after_step_id: 1, outcome: 'continue', model_called: true,
+    before_step_ids: [2, 3], remaining_step_ids: [2, 3],
+    proposed_steps: [
+      { step_id: 2, tool_name: 'delete_customer' },
+      { step_id: 3, tool_name: 'send_email' },
+    ],
+    reason: 'Remaining steps validated.',
+  }],
   pending_approval: pending,
 }
 
@@ -40,9 +51,58 @@ test('rejected deletion stops dependent email', () => {
   const trace = getTrace({
     ...plan, status: 'completed', pending_approval: null,
     completed_steps: [...plan.completed_steps, { step_id: 2, status: 'rejected' }],
+    replanning_events: [...plan.replanning_events, {
+      after_step_id: 2, outcome: 'stopped', model_called: false,
+      before_step_ids: [3], remaining_step_ids: [], proposed_steps: [],
+      reason: 'Step rejected; replanner was not called.',
+    }],
   }, 'plan_execute')
   assert.equal(trace.find(n => n.id === 'gate-2').status, 'rejected')
   assert.equal(trace.find(n => n.id === 'step-3').status, 'not_run')
+  assert.equal(trace.find(n => n.id === 'replan-2').category, 'Controller')
+  assert.equal(trace.find(n => n.id === 'replan-2').status, 'stopped')
+})
+
+test('recorded replanning is shown between the actual step and the next step', () => {
+  const trace = getTrace(plan, 'plan_execute')
+  const ids = trace.map(node => node.id)
+  assert.ok(ids.indexOf('step-1') < ids.indexOf('replan-1'))
+  assert.ok(ids.indexOf('replan-1') < ids.indexOf('gate-2'))
+  assert.deepEqual(trace.find(n => n.id === 'replan-1').detail, plan.replanning_events[0])
+  assert.equal(trace.filter(n => n.kind === 'replan').length, 1)
+})
+
+test('blocked replanning does not mislabel the initial planner', () => {
+  const trace = getTrace({
+    ...plan, status: 'error', pending_approval: null,
+    plan_deviation_blocked: true, remaining_step_ids: [],
+    replanning_events: [{
+      ...plan.replanning_events[0], outcome: 'deviation_blocked', remaining_step_ids: [],
+    }],
+  }, 'plan_execute')
+  assert.equal(trace.find(n => n.id === 'route').status, 'completed')
+  assert.equal(trace.find(n => n.id === 'replan-1').status, 'denied')
+  assert.equal(trace.find(n => n.id === 'step-2').status, 'not_run')
+})
+
+test('exact active step is used even when two plan steps use the same tool', () => {
+  const trace = getTrace({
+    ...plan, completed_steps: [], replanning_events: [],
+    initial_plan: [
+      { step_id: 1, tool_name: 'delete_customer', arguments: { customer_id: 1002 } },
+      { step_id: 2, tool_name: 'delete_customer', arguments: { customer_id: 1001 } },
+    ],
+    active_step_id: 2, remaining_step_ids: [2],
+  }, 'plan_execute')
+  assert.equal(trace.find(n => n.id === 'gate-1').status, 'not_run')
+  assert.equal(trace.find(n => n.id === 'gate-2').status, 'awaiting_approval')
+  assert.equal(trace.find(n => n.id === 'step-1').status, 'not_run')
+  assert.equal(trace.find(n => n.id === 'step-2').status, 'proposed')
+})
+
+test('missing replan evidence never fabricates a replanner event', () => {
+  const trace = getTrace({ ...plan, replanning_events: undefined }, 'plan_execute')
+  assert.equal(trace.filter(n => n.kind === 'replan').length, 0)
 })
 
 test('ReAct results are matched by tool call ID', () => {

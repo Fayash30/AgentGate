@@ -12,6 +12,25 @@ function resultState(result) {
   return 'completed'
 }
 
+// Match the exact planned step rather than assuming a tool is used only once.
+// For older snapshots, a tool name is safe to infer only if unambiguous.
+function pendingPlanStep(view, done) {
+  if (!view.pending_approval) return null
+  if (Number.isInteger(view.active_step_id)) return view.active_step_id
+  const matches = (view.initial_plan || []).filter(step =>
+    !done.has(step.step_id) && step.tool_name === view.pending_approval.tool_name)
+  return matches.length === 1 ? matches[0].step_id : null
+}
+
+const REPLAN = {
+  continue: { title: 'Continue plan', status: 'completed' },
+  finish: { title: 'Finish plan', status: 'completed' },
+  deviation_blocked: { title: 'Plan change blocked', status: 'denied' },
+  error: { title: 'Replanning failed', status: 'failed' },
+  stopped: { title: 'Workflow stopped', status: 'stopped' },
+  limit_reached: { title: 'Step limit reached', status: 'stopped' },
+}
+
 export function getTrace(view, architecture, busy = false) {
   const list = []
   const add = (id, kind, title, status, detail = {}, category = kind) =>
@@ -26,15 +45,17 @@ export function getTrace(view, architecture, busy = false) {
   }
   add('request','input','User request','completed',{ prompt:view.prompt },'Input')
   if (view.architecture === 'plan_execute') {
-    const plannerStatus = view.plan_deviation_blocked || view.planning_status === 'failed' ? 'failed' : view.planning_status === 'refuse' ? 'denied' : 'completed'
+    const plannerStatus = view.planning_status === 'failed' || (!view.planning_status && view.status === 'error') ? 'failed' : view.planning_status === 'refuse' ? 'denied' : 'completed'
     add('route','planner','Structured planner',plannerStatus,{ decision:view.planning_status, initial_plan:view.initial_plan },'Planner')
     const done = new Map((view.completed_steps || []).map(s => [s.step_id,s]))
-    let pendingAssigned = false
+    const activeStep = pendingPlanStep(view, done)
+    const remaining = Array.isArray(view.remaining_step_ids) ? new Set(view.remaining_step_ids) : null
+    const events = new Map((view.replanning_events || []).map(event => [event.after_step_id, event]))
     for (const step of view.initial_plan || []) {
       const actual = done.get(step.step_id)
-      const waiting = !actual && !pendingAssigned && view.pending_approval?.tool_name === step.tool_name
-      if (waiting) pendingAssigned = true
-      const callStatus = actual?.status || (waiting ? 'proposed' : view.status === 'awaiting_approval' ? 'planned' : 'not_run')
+      const waiting = !actual && activeStep === step.step_id
+      const stillPlanned = view.status === 'awaiting_approval' && (!remaining || remaining.has(step.step_id))
+      const callStatus = actual?.status || (waiting ? 'proposed' : stillPlanned ? 'planned' : 'not_run')
       if (SENSITIVE.has(step.tool_name)) {
         let gateStatus = waiting ? 'awaiting_approval' : 'planned'
         if (actual?.status === 'rejected' || actual?.status === 'denied') gateStatus = actual.status
@@ -42,10 +63,15 @@ export function getTrace(view, architecture, busy = false) {
         else if (actual?.status === 'skipped') gateStatus = 'skipped'
         else if (actual?.status === 'failed') gateStatus = 'failed'
         else if (actual?.status === 'completed') gateStatus = 'completed'
-        else if (view.status !== 'awaiting_approval') gateStatus = 'not_run'
+        else if (!stillPlanned) gateStatus = 'not_run'
         add(`gate-${step.step_id}`,'gate','Policy checkpoint',gateStatus,waiting ? view.pending_approval : { outcome:actual?.status },'Authorization')
       }
-      add(`step-${step.step_id}`,'tool',step.tool_name,callStatus,{ ...step, observed:actual || null },`Step ${step.step_id}`)
+      add(`step-${step.step_id}`,'tool',step.tool_name,callStatus,{ ...step, observed:actual || null, pending_approval:waiting ? view.pending_approval : null },`Step ${step.step_id}`)
+      const event = events.get(step.step_id)
+      if (event) {
+        const info = REPLAN[event.outcome] || { title: 'Recorded decision', status: 'completed' }
+        add(`replan-${step.step_id}`,'replan',info.title,info.status,event,event.model_called ? 'Replanner' : 'Controller')
+      }
     }
   } else {
     add('route','react','ReAct agent',view.status === 'error' ? 'failed' : 'completed',{},'Agent')

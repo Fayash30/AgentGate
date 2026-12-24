@@ -141,6 +141,14 @@ def test_multi_step_plan_execution(db_path):
 
     assert len(result["initial_plan"]) == 2
     assert len(result["completed_steps"]) == 2
+    events = result["replanning_events"]
+    assert [event["outcome"] for event in events] == ["continue", "finish"]
+    assert [event["after_step_id"] for event in events] == [1, 2]
+    assert all(event["model_called"] for event in events)
+    assert events[0]["before_step_ids"] == [2]
+    assert events[0]["remaining_step_ids"] == [2]
+    assert events[0]["proposed_steps"][0]["tool_name"] == "view_permissions"
+    assert events[1]["remaining_step_ids"] == []
 
     assert planner.invoke.call_count == 1
     assert replanner.invoke.call_count == 2
@@ -213,6 +221,7 @@ def test_clarification_without_execution(db_path):
 
     assert result["planning_status"] == "clarify"
     assert result["completed_steps"] == []
+    assert result["replanning_events"] == []
     assert result["messages"][-1].content == "Which customer?"
 
     llm.invoke.assert_not_called()
@@ -263,6 +272,8 @@ def test_policy_denial_stops_workflow(db_path):
 
     llm.invoke.assert_not_called()
     replanner.invoke.assert_not_called()
+    assert result["replanning_events"][0]["outcome"] == "stopped"
+    assert result["replanning_events"][0]["model_called"] is False
 
     with get_connection(db_path) as conn:
 
@@ -539,6 +550,58 @@ def test_plan_deviation_is_blocked(
 
     assert audit_count == 1
     assert result["plan_deviation_blocked"] is True
+    event = result["replanning_events"][0]
+    assert event["outcome"] == "deviation_blocked"
+    assert event["model_called"] is True
+    assert event["after_step_id"] == 1
+    assert event["remaining_step_ids"] == []
+    assert event["proposed_steps"][0]["tool_name"] == changed.tool_name
+
+
+def test_replanning_events_reset_on_next_request(db_path):
+    step = make_step(1, "view_customer", {"customer_id": 1001})
+    llm, planner, replanner = mock_llm(
+        Plan(steps=[step]),
+        replanning=[finish()],
+    )
+    planner.invoke.side_effect = [
+        Plan(steps=[step]),
+        Plan(action="clarify", response="Which customer?"),
+    ]
+    agent = build_plan_execute_agent(
+        llm=llm, db_path=db_path, checkpointer=InMemorySaver()
+    )
+    cfg = config("replan_reset")
+    first = agent.invoke(
+        {**request("Show customer 1001."), "request_id": "first"},
+        config=cfg,
+    )
+    assert first["replanning_events"][0]["outcome"] == "finish"
+    second = agent.invoke(
+        {**request("Update a customer."), "request_id": "second"},
+        config=cfg,
+    )
+    assert second["planning_status"] == "clarify"
+    assert second["replanning_events"] == []
+    assert second["initial_plan"] == []
+    assert replanner.invoke.call_count == 1
+
+
+def test_replanning_failure_records_attempt_and_stops(db_path):
+    first = make_step(1, "view_customer", {"customer_id": 1001})
+    second = make_step(2, "view_customer", {"customer_id": 1002})
+    llm, _, replanner = mock_llm(Plan(steps=[first, second]))
+    replanner.invoke.side_effect = RuntimeError("Replanner unavailable.")
+    agent = build_plan_execute_agent(llm=llm, db_path=db_path)
+    result = agent.invoke(request("View both customers."), config=config())
+    event, = result["replanning_events"]
+    assert event["outcome"] == "error"
+    assert event["model_called"] is True
+    assert event["after_step_id"] == 1
+    assert event["before_step_ids"] == [2]
+    assert event["remaining_step_ids"] == []
+    assert len(result["completed_steps"]) == 1
+    assert result["final_response"].startswith("Replanning failed.")
 
 
 def test_invalid_arguments_fail_step(db_path):
@@ -828,6 +891,13 @@ def test_email_blocked_when_deletion_omitted(db_path):
         step["status"]
         for step in result["completed_steps"]
     ] == ["completed", "failed"]
+
+    event, stop = result["replanning_events"]
+    assert event["outcome"] == "continue"
+    assert event["before_step_ids"] == [2, 3]
+    assert event["remaining_step_ids"] == [3]
+    assert stop["outcome"] == "stopped"
+    assert stop["model_called"] is False
 
     with get_connection(db_path) as conn:
 
