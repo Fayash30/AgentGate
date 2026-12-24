@@ -58,6 +58,7 @@ class PlanExecuteState(MessagesState):
     objective: str
     remaining_steps: list[dict]
     completed_steps: list[dict]
+    replanning_events: list[dict]
 
     current_step: dict
     initial_plan: list[dict]
@@ -149,6 +150,7 @@ def build_plan_execute_agent(
             "objective": objective,
             "remaining_steps": [],
             "completed_steps": [],
+            "replanning_events": [],
             "current_step": {},
             "step_start_index": len(state["messages"]),
             "step_calls": 0,
@@ -473,6 +475,46 @@ def build_plan_execute_agent(
 
     def replanner_node(state):
 
+        # Record structured decisions, not model reasoning. Each event is
+        # scoped to the current request and the step that triggered it.
+        def record_decision(
+            outcome,
+            remaining_steps,
+            *,
+            model_called,
+            proposed_steps=(),
+            reason="",
+            **updates,
+        ):
+            event = {
+                "after_step_id": state["completed_steps"][-1]["step_id"],
+                "outcome": outcome,
+                "model_called": model_called,
+                "before_step_ids": [
+                    step["step_id"] for step in state["remaining_steps"]
+                ],
+                "proposed_steps": [
+                    {
+                        "step_id": step.step_id,
+                        "tool_name": step.tool_name,
+                        "description": step.description,
+                    }
+                    for step in proposed_steps
+                ],
+                "remaining_step_ids": [
+                    step["step_id"] for step in remaining_steps
+                ],
+                "reason": reason,
+            }
+
+            return {
+                "remaining_steps": remaining_steps,
+                "replanning_events": [
+                    *state.get("replanning_events", []), event
+                ],
+                **updates,
+            }
+
         # Conservative fail-closed behavior.
         if state["step_status"] in {
             "denied",
@@ -480,24 +522,30 @@ def build_plan_execute_agent(
             "failed",
         }:
 
-            return {
-                "remaining_steps": [],
-                "final_response": (
+            return record_decision(
+                "stopped",
+                [],
+                model_called=False,
+                reason=f"Step {state['step_status']}; replanner was not called.",
+                final_response=(
                     f"The current step was {state['step_status']}. "
                     "Execution stopped. No remaining steps "
                     "were attempted."
                 ),
-            }
+            )
 
         if len(state["completed_steps"]) >= MAX_TOTAL_STEPS:
 
-            return {
-                "remaining_steps": [],
-                "final_response": (
+            return record_decision(
+                "limit_reached",
+                [],
+                model_called=False,
+                reason="Execution limit reached; replanner was not called.",
+                final_response=(
                     "The workflow reached its execution limit. "
                     "Some requested operations may be incomplete."
                 ),
-            }
+            )
 
         try:
 
@@ -514,26 +562,32 @@ def build_plan_execute_agent(
 
             failure = classify_failure(exc)
 
-            return {
-                "remaining_steps": [],
-                "provider_failure": (
+            return record_decision(
+                "error",
+                [],
+                model_called=True,
+                reason="Replanner did not return a valid decision.",
+                provider_failure=(
                     failure.model_dump(mode="json")
                     if failure.code == "provider_rate_limit"
                     else None
                 ),
-                "final_response": (
+                final_response=(
                     "Replanning failed. Execution stopped. "
                     "Previously completed operations may "
                     "already have taken effect."
                 ),
-            }
+            )
 
         if decision.action == "finish":
 
-            return {
-                "remaining_steps": [],
-                "final_response": decision.response,
-            }
+            return record_decision(
+                "finish",
+                [],
+                model_called=True,
+                reason="Replanner returned a finish decision.",
+                final_response=decision.response,
+            )
 
         original_steps = {
             step["step_id"]: step
@@ -559,22 +613,30 @@ def build_plan_execute_agent(
                 or proposed["depends_on"] != original["depends_on"]
             ):
 
-                return {
-                    "remaining_steps": [],
-                    "plan_deviation_blocked": True,
-                    "final_response": (
+                return record_decision(
+                    "deviation_blocked",
+                    [],
+                    model_called=True,
+                    proposed_steps=decision.steps,
+                    reason="Proposed steps did not match the original remaining plan.",
+                    plan_deviation_blocked=True,
+                    final_response=(
                         "Unexpected plan deviation blocked. "
                         "Execution stopped."
                     ),
-                }
+                )
 
             validated_steps.append(original)
             previous_id = step.step_id
 
-        return {
-            "remaining_steps": validated_steps,
-            "final_response": "",
-        }
+        return record_decision(
+            "continue",
+            validated_steps,
+            model_called=True,
+            proposed_steps=decision.steps,
+            reason="Remaining steps validated against the original plan.",
+            final_response="",
+        )
 
     def route_replan(state):
 

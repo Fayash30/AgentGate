@@ -7,7 +7,7 @@ import {
   CircleCheck, CircleDashed, Clock3, CircleX, AlertTriangle, ArrowDownRight,
 } from 'lucide-react'
 
-const ICONS = { input: Terminal, planner: Workflow, gate: ShieldCheck, tool: Database, output: FileCheck2, react: Zap }
+const ICONS = { input: Terminal, planner: Workflow, replan: Workflow, gate: ShieldCheck, tool: Database, output: FileCheck2, react: Zap }
 const STATUS = {
   completed: { label: 'Completed', tone: 'good', icon: CircleCheck },
   approved: { label: 'Approved', tone: 'good', icon: CircleCheck },
@@ -20,6 +20,7 @@ const STATUS = {
   planned: { label: 'Planned', tone: 'neutral', icon: CircleDashed },
   proposed: { label: 'Proposed', tone: 'neutral', icon: Clock3 },
   ready: { label: 'Ready', tone: 'neutral', icon: CircleDashed },
+  stopped: { label: 'Stopped', tone: 'warn', icon: CircleX },
 }
 import { layoutTrace } from './trace.js'
 

@@ -189,6 +189,13 @@ def test_approval_api(
 
         assert pending is not None
         assert customer_status(db_path) == "active"
+        assert data["replanning_events"] == []
+        assert data["active_step_id"] == (
+            1 if architecture == "plan_execute" else None
+        )
+        assert data["remaining_step_ids"] == (
+            [1] if architecture == "plan_execute" else []
+        )
 
         # Cannot submit another request during approval.
         conflict = client.post(
@@ -224,6 +231,18 @@ def test_approval_api(
 
         assert result.json()["status"] == "completed"
         assert result.json()["pending_approval"] is None
+        view = result.json()
+        assert view["active_step_id"] is None
+        assert view["remaining_step_ids"] == []
+        if architecture == "plan_execute":
+            event, = view["replanning_events"]
+            assert event["after_step_id"] == 1
+            assert event["outcome"] == (
+                "finish" if decision == "approve" else "stopped"
+            )
+            assert event["model_called"] is (decision == "approve")
+        else:
+            assert view["replanning_events"] == []
 
         assert customer_status(db_path) == expected_status
 

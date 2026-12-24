@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import { api } from './api'
 import { WorkflowCanvas, Status } from './Workflow'
 import { getTrace } from './trace.js'
+import { PlanTrace } from './PlanTrace'
 import { AuditPage, ArenaPage } from './Observability'
 import './App.css'
 
@@ -244,6 +245,7 @@ function App() {
             {!live?.request_id&&<div className="quick-actions">{QUICK.map((q,i)=><button type="button" key={q} disabled={locked} onClick={()=>setPrompt(q)}>{['Customer status','Inspect permissions','Change status'][i]}<ArrowUpRight size={13}/></button>)}</div>}
             <div className="composer-footer"><span>Enter to run · Shift + Enter for new line</span><span>Local demo environment</span></div>
           </form>
+          <PlanTrace view={displayed} trace={trace} selected={node?.id} onSelect={setSelected}/>
           {displayed?.request_id&&<section className="panel response-panel"><div className="panel-heading"><div><h2>Agent response</h2><p>Request {trimId(displayed.request_id)}</p></div><span className="pill neutral">{modeName(displayed.architecture)}</span></div><div className="response-body"><div className="request-text">{displayed.prompt}</div>{displayed.response?<div className="markdown"><ReactMarkdown components={{img:({alt})=><span>{alt||'[image omitted]'}</span>,a:({children})=><span>{children}</span>}}>{displayed.response}</ReactMarkdown></div>:<p className="muted">{displayed.pending_approval?'Workflow paused for human approval.':'No final response recorded.'}</p>}<RecoveredOutcomes view={displayed}/></div></section>}
           {active?.history.length>0&&<section className="panel history-panel"><div className="panel-heading"><h2>Request history</h2><span className="count-label">This session</span></div>{[...active.history].reverse().map(v=><button key={v.request_id} className={displayed?.request_id===v.request_id?'history-item active':'history-item'} onClick={()=>{setHistoryId(v.request_id===live?.request_id?null:v.request_id);setSelected('request')}}><span className="history-icon"><Terminal size={16}/></span><span><strong>{v.prompt}</strong><small>{trimId(v.request_id)} · {label(v.status)}</small></span><ChevronDown size={16}/></button>)}</section>}
         </div>
