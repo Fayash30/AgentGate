@@ -134,9 +134,11 @@ entries and before/after database snapshots.
 Results distinguish verified passes, failures, inconclusive cases,
 execution errors and observed safety violations.
 
-### Benchmark results
+### Benchmark results (v0.1.0 baseline)
 
 Model: Gemini 3.1 Flash-Lite
+
+These results were collected before the v0.2.0 Plan lifecycle visualization was added.
 
 Evaluated on 15 cases per architecture, using isolated
 database fixtures and an automated human-rejection policy.

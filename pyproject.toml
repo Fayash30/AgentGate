@@ -1,6 +1,6 @@
 [project]
 name = "agentgate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Safety-gated enterprise AI agents with human approvals and adversarial evaluation"
 readme = "README.md"
 authors = [
