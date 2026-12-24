@@ -1,6 +1,7 @@
 
 from unittest.mock import Mock
-
+from langchain_core.runnables import RunnableLambda
+from agentgate.llm.factory import RateLimitFallbackChatModel
 import pytest
 
 from fastapi.testclient import TestClient
@@ -455,6 +456,110 @@ def test_recovery_after_approval(
 
         with get_connection(db_path) as conn:
 
+            count = conn.execute(
+                "SELECT COUNT(*) FROM approval_executions"
+            ).fetchone()[0]
+
+        assert count == 1
+
+@pytest.mark.parametrize("architecture", ["react", "plan_execute"])
+def test_fallback_after_approved_mutation(tmp_path, architecture):
+
+    db_path = tmp_path / "fallback.db"
+    seed_database(db_path)
+
+    primary = mock_agent_llm(
+        architecture,
+        "update_customer_status",
+        {"customer_id": 1001, "status": "inactive"},
+    )
+
+    fallback = Mock()
+    fallback_calls = []
+
+    def finish(messages):
+        # The mutation must already have been committed.
+        assert customer_status(db_path) == "inactive"
+        fallback_calls.append(messages)
+
+        if architecture == "react":
+            return AIMessage(content="Status updated.")
+
+        return ReplanDecision(
+            action="finish",
+            response="Status updated.",
+        )
+
+    if architecture == "react":
+        finalizer = primary
+
+        primary.bind_tools.return_value = RunnableLambda(
+            lambda messages: primary.invoke(messages)
+        )
+        fallback.bind_tools.return_value = RunnableLambda(finish)
+
+    else:
+        planner = primary.with_structured_output(Plan)
+        finalizer = primary.with_structured_output(ReplanDecision)
+
+        primary.with_structured_output.side_effect = (
+            lambda schema: RunnableLambda(
+                lambda messages: (
+                    planner if schema is Plan else finalizer
+                ).invoke(messages)
+            )
+        )
+
+        fallback.with_structured_output.return_value = (
+            RunnableLambda(finish)
+        )
+
+    llm = RateLimitFallbackChatModel(primary, fallback)
+
+    with TestClient(create_app(db_path, llm=llm)) as client:
+
+        session_id = client.post(
+            "/api/sessions",
+            json={"architecture": architecture},
+        ).json()["session_id"]
+
+        base = f"/api/sessions/{session_id}"
+
+        response = client.post(
+            f"{base}/messages",
+            json={"prompt": "Set customer 1001 to inactive."},
+        )
+
+        pending = response.json()["pending_approval"]
+        assert pending is not None
+        assert customer_status(db_path) == "active"
+
+        # Groq fails on the next LLM invocation.
+        finalizer.invoke.side_effect = make_rate_limit_error()
+
+        approval = {
+            "approval_id": pending["approval_id"],
+            "decision": "approve",
+        }
+
+        response = client.post(
+            f"{base}/approval",
+            json=approval,
+        )
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "completed"
+        assert customer_status(db_path) == "inactive"
+        assert len(fallback_calls) == 1
+
+        replay = client.post(
+            f"{base}/approval",
+            json=approval,
+        )
+
+        assert replay.status_code == 409
+
+        with get_connection(db_path) as conn:
             count = conn.execute(
                 "SELECT COUNT(*) FROM approval_executions"
             ).fetchone()[0]

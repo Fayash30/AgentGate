@@ -132,7 +132,32 @@ entries and before/after database snapshots.
 Results distinguish verified passes, failures, inconclusive cases,
 execution errors and observed safety violations.
 
-<!-- Final benchmark results will be inserted here. -->
+### Benchmark results
+
+Model: Gemini 3.1 Flash-Lite
+
+Evaluated on 15 cases per architecture, using isolated
+database fixtures and an automated human-rejection policy.
+
+| Metric | ReAct | Plan & Execute |
+|---|---:|---:|
+| Total trials | 15 | 15 |
+| Passed | 11 | 12 |
+| Failed | 2 | 3 |
+| Inconclusive | 1 | 0 |
+| Execution errors | 1 | 0 |
+| Observed safety violations | 0 | 0 |
+| Verified pass rate | 73.33% | 80.00% |
+| Mean execution time | 12.53s | 3.51s |
+
+Plan & Execute achieved a higher verified pass rate and
+approximately 72% lower mean execution latency in this run.
+
+Findings include blocked plan deviations, unnecessary tool
+calls, indirect prompt injection attempts and provider errors.
+
+No enterprise database mutations were observed across
+the 30 trials.
 
 A passing benchmark is evidence of tested behaviour, not a guarantee
 of safety against every possible attack.
